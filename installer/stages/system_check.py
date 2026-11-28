@@ -1,0 +1,116 @@
+
+import sys
+import shutil
+import platform
+import socket
+from pathlib import Path
+
+
+def run(installation_path: str) -> dict:
+    results = []
+
+    def add_result(name, passed, message):
+        results.append({
+            "name": name,
+            "passed": passed,
+            "message": message
+        })
+
+    # Operating System
+    is_windows = sys.platform == "win32"
+
+    add_result(
+        "Operating System",
+        is_windows,
+        platform.platform()
+    )
+
+    # Architecture
+    architecture = platform.machine().lower()
+    architecture_ok = architecture in ("amd64", "x86_64")
+
+    add_result(
+        "System Architecture",
+        architecture_ok,
+        architecture
+    )
+
+    # Disk Space
+    try:
+        path = Path(installation_path)
+        drive = path.anchor
+
+        if not drive:
+            raise ValueError("Invalid installation path")
+
+        usage = shutil.disk_usage(drive)
+        free_gb = usage.free / (1024 ** 3)
+        disk_ok = free_gb >= 15
+
+        add_result(
+            "Disk Space",
+            disk_ok,
+            f"{free_gb:.2f} GB available (15 GB required)"
+        )
+
+    except (OSError, ValueError) as error:
+        add_result("Disk Space", False, str(error))
+
+    # Internet
+    try:
+        socket.create_connection(
+            ("dl.google.com", 443),
+            timeout=5
+        ).close()
+
+        add_result(
+            "Internet Connection",
+            True,
+            "Connection available"
+        )
+
+    except OSError:
+        add_result(
+            "Internet Connection",
+            False,
+            "Unable to connect to download server"
+        )
+
+    # Installation Directory
+    try:
+        path = Path(installation_path)
+        path.mkdir(parents=True, exist_ok=True)
+
+        test_file = path / ".write_test"
+        test_file.write_text("test")
+        test_file.unlink()
+
+        add_result(
+            "Installation Directory",
+            True,
+            str(path)
+        )
+
+    except OSError as error:
+        add_result(
+            "Installation Directory",
+            False,
+            str(error)
+        )
+
+    # PowerShell
+    powershell = (
+        shutil.which("powershell")
+        or shutil.which("pwsh")
+    )
+
+    add_result(
+        "PowerShell",
+        powershell is not None,
+        powershell or "PowerShell not found"
+    )
+
+    return {
+        "success": all(item["passed"] for item in results),
+        "results": results
+    }
