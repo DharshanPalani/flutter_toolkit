@@ -2,7 +2,7 @@
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel,
-    QPushButton, QProgressBar
+    QPushButton, QProgressBar, QScrollArea, QFrame
 )
 
 from ui.components.header import create_header, create_footer
@@ -74,9 +74,16 @@ class InstallationPage(QWidget):
 
         self.results_container = QWidget()
         self.results_layout = QVBoxLayout(self.results_container)
-        self.results_layout.setContentsMargins(0, 2, 0, 2)
+        self.results_layout.setContentsMargins(0, 2, 4, 2)
         self.results_layout.setSpacing(4)
         self.results_container.setVisible(False)
+
+        self.results_scroll = QScrollArea()
+        self.results_scroll.setWidgetResizable(True)
+        self.results_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.results_scroll.setMaximumHeight(115)
+        self.results_scroll.setWidget(self.results_container)
+        self.results_scroll.setVisible(False)
 
         self.start_button = QPushButton("Start Installation")
         self.start_button.setFixedHeight(38)
@@ -96,7 +103,7 @@ class InstallationPage(QWidget):
         layout.addLayout(stage_row)
         layout.addWidget(self.progress)
         layout.addWidget(self.operation_label)
-        layout.addWidget(self.results_container)
+        layout.addWidget(self.results_scroll)
         layout.addWidget(self.status_label)
         layout.addWidget(self.start_button)
 
@@ -130,6 +137,7 @@ class InstallationPage(QWidget):
                     if child.widget():
                         child.widget().deleteLater()
         self.results_container.setVisible(False)
+        self.results_scroll.setVisible(False)
 
     def show_verification_results(self, results):
         self.clear_verification_results()
@@ -164,4 +172,5 @@ class InstallationPage(QWidget):
             row.addWidget(status_badge)
             self.results_layout.addLayout(row)
 
+        self.results_scroll.setVisible(True)
         self.results_container.setVisible(True)

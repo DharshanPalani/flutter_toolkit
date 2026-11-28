@@ -56,7 +56,7 @@ class RequirementsPage(QWidget):
 
         # Checklist container
         self.checklist = QVBoxLayout()
-        self.checklist.setSpacing(8)
+        self.checklist.setSpacing(7)
 
         self.check_items = {}
 
@@ -66,7 +66,8 @@ class RequirementsPage(QWidget):
             "Disk Space",
             "Internet Connection",
             "Installation Directory",
-            "PowerShell"
+            "PowerShell",
+            "Java JDK",
         ]
 
         for name in checks:
@@ -91,6 +92,14 @@ class RequirementsPage(QWidget):
             self.check_items[name] = status
 
         layout.addLayout(self.checklist)
+
+        self.notice_label = QLabel("")
+        self.notice_label.setWordWrap(True)
+        self.notice_label.setStyleSheet(
+            "color: #B45309; font-size: 11px;"
+        )
+        self.notice_label.setVisible(False)
+        layout.addWidget(self.notice_label)
         layout.addStretch()
 
         # Navigation
@@ -124,6 +133,8 @@ class RequirementsPage(QWidget):
                 continue
 
             status = self.check_items[name]
+            if item.get("message"):
+                status.setToolTip(item["message"])
 
             if passed:
                 status.setText("✓ Passed")
@@ -136,9 +147,15 @@ class RequirementsPage(QWidget):
                     "color: #DC2626; font-size: 11px;"
                 )
 
+    def set_notice(self, message: str = ""):
+        self.notice_label.setText(message)
+        self.notice_label.setVisible(bool(message))
+
     def reset(self):
         for status in self.check_items.values():
             status.setText("Waiting")
+            status.setToolTip("")
             status.setStyleSheet("color: #A3A3A3; font-size: 11px;")
+        self.set_notice("")
         self.check_button.setText("Run Checks")
         self.check_button.setEnabled(True)

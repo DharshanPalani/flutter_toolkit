@@ -5,10 +5,13 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
+from installer.logger import close_logging
 from installer.stages import flutter, prepare
 
 
 class TestStage6(unittest.TestCase):
+    def tearDown(self):
+        close_logging()
     def test_parse_flutter_metadata(self):
         payload = {
             "base_url": "https://storage.googleapis.com/flutter_infra_release/releases",

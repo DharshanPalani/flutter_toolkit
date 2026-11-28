@@ -1,4 +1,7 @@
 
+import os
+from pathlib import Path
+
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QPushButton, QLineEdit,
@@ -7,6 +10,13 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Signal
 
 from ui.components.header import create_header, create_footer
+
+
+def _default_install_path() -> str:
+    if Path("D:/").exists():
+        return "D:/mobile_app_development"
+    drive = os.path.splitdrive(os.getcwd())[0] or "C:"
+    return f"{drive}/FlutterDev"
 
 
 class DirectoryPage(QWidget):
@@ -70,7 +80,7 @@ class DirectoryPage(QWidget):
         path_row = QHBoxLayout()
         path_row.setSpacing(8)
 
-        self.path_input = QLineEdit("D:/mobile_app_development")
+        self.path_input = QLineEdit(_default_install_path())
         self.path_input.setFixedHeight(40)
         self.path_input.setPlaceholderText(
             "Select installation directory"

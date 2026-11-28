@@ -1,9 +1,9 @@
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QStackedWidget
+    QWidget, QVBoxLayout, QStackedWidget, QMessageBox
 )
 
 from ui.pages.welcome import WelcomePage
-from ui.pages.directory import DirectoryPage
+from ui.pages.directory import DirectoryPage, _default_install_path
 from ui.pages.requirements import RequirementsPage
 from ui.pages.installation import InstallationPage
 
@@ -12,6 +12,7 @@ from installer.stages import (
     flutter, vscode, emulator, verification
 )
 from installer.worker import InstallWorker
+from installer.install_state import begin_install
 
 
 class MainWindow(QWidget):
@@ -22,7 +23,9 @@ class MainWindow(QWidget):
         self.setWindowTitle("Flutter Installer")
         self.setFixedSize(480, 410)
 
-        self.installation_path = "D:/mobile_app_development"
+        self.installation_path = _default_install_path()
+        self.system_check_data = {}
+        self.recreate_on_migration_failure = False
         self.worker = None
 
         self.setup_ui()
@@ -110,10 +113,18 @@ class MainWindow(QWidget):
         self.requirements_page.check_button.setText("Checking...")
 
         report = system_check.run(self.installation_path)
+        self.system_check_data = report.get("data", {})
 
         self.requirements_page.update_results(
             report["results"]
         )
+        conflicts = self.system_check_data.get("env_conflicts", [])
+        if conflicts:
+            self.requirements_page.set_notice(
+                f"Note: {len(conflicts)} existing environment variable(s) point to another path and will be updated after confirmation."
+            )
+        else:
+            self.requirements_page.set_notice("")
 
         self.requirements_page.check_button.setEnabled(True)
 
@@ -138,9 +149,77 @@ class MainWindow(QWidget):
             )
 
     # Installation
+    def _build_env_conflict_dialog(self, conflicts: list[str]) -> QMessageBox:
+        """Create a styled confirmation dialog for overwriting conflicting environment variables."""
+        msg_box = QMessageBox(self)
+        msg_box.setIcon(QMessageBox.Icon.Question)
+        msg_box.setWindowTitle("Update Existing Environment Variables?")
+        msg_box.setText("Existing environment variables point to another location:")
+        msg_box.setInformativeText(
+            "\n".join(conflicts)
+            + f"\n\nUpdate them to use '{self.installation_path}'?"
+        )
+        msg_box.setStandardButtons(
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+        )
+        msg_box.setDefaultButton(QMessageBox.StandardButton.Yes)
+        msg_box.setStyleSheet("""
+            QMessageBox {
+                background-color: #FFFFFF;
+                color: #171717;
+            }
+            QMessageBox QLabel {
+                background-color: transparent;
+                color: #171717;
+                font-size: 13px;
+            }
+            QMessageBox QPushButton {
+                background-color: #2563EB;
+                color: #FFFFFF;
+                border: none;
+                border-radius: 6px;
+                font-size: 13px;
+                font-weight: bold;
+                min-width: 78px;
+                min-height: 32px;
+                padding: 4px 14px;
+            }
+            QMessageBox QPushButton:hover {
+                background-color: #1D4ED8;
+            }
+            QMessageBox QPushButton:pressed {
+                background-color: #1E40AF;
+            }
+        """)
+        no_btn = msg_box.button(QMessageBox.StandardButton.No)
+        if no_btn is not None:
+            no_btn.setStyleSheet("""
+                QPushButton {
+                    background-color: #F3F4F6;
+                    color: #404040;
+                }
+                QPushButton:hover {
+                    background-color: #E5E7EB;
+                }
+            """)
+        return msg_box
+
+    def _confirm_env_update(self, conflicts: list[str]) -> bool:
+        msg_box = self._build_env_conflict_dialog(conflicts)
+        return msg_box.exec() == QMessageBox.StandardButton.Yes
+
     def start_installation(self):
         if self.worker is not None and self.worker.isRunning():
             return
+
+        conflicts = self.system_check_data.get("env_conflicts", [])
+        if conflicts:
+            if not self._confirm_env_update(conflicts):
+                self.installation_page.set_status(
+                    "Installation cancelled before modifying existing environment variables.",
+                    success=False,
+                )
+                return
 
         page = self.installation_page
         page.start_button.setEnabled(False)
@@ -150,13 +229,25 @@ class MainWindow(QWidget):
         page.update_progress("Starting installation...", 0, "Initializing background worker...")
 
         config = {
-            "root_path": self.installation_path
+            "root_path": self.installation_path,
+            "configure_env": True,
+            "check_registry_env": True,
+            "run_test_build": True,
+            "recreate_on_migration_failure": self.recreate_on_migration_failure,
         }
+        try:
+            begin_install(config["root_path"])
+        except (OSError, ValueError, RuntimeError) as error:
+            page.set_status(f"Could not record installation state: {error}", success=False)
+            page.start_button.setEnabled(True)
+            page.start_button.setText("Retry")
+            return
+
         stages = [
             ("Preparing directories", prepare.run),
             ("Android command-line tools", android_tools.run),
-            ("Android SDK packages", android_sdk.run),
             ("Flutter SDK", flutter.run),
+            ("Android SDK packages", android_sdk.run),
             ("Visual Studio Code", vscode.run),
             ("Android Emulator", emulator.run),
             ("Final Verification", verification.run),
@@ -178,6 +269,7 @@ class MainWindow(QWidget):
             page.show_verification_results(results)
 
         if success:
+            self.recreate_on_migration_failure = False
             page.update_progress("Installation complete", 100, "All required checks verified.")
             page.set_status(message, success=True)
             page.start_button.setText("Installation Complete")
@@ -185,6 +277,18 @@ class MainWindow(QWidget):
             page.set_status(message, success=False)
             page.start_button.setEnabled(True)
             page.start_button.setText("Retry")
+            if "Could not safely migrate existing AVD(s)" in message:
+                choice = QMessageBox.question(
+                    self,
+                    "Existing Emulator Could Not Be Migrated",
+                    f"{message}\n\nCreate a new emulator in the selected directory instead? "
+                    "The existing AVD will be left untouched.",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
+                )
+                if choice == QMessageBox.StandardButton.Yes:
+                    self.recreate_on_migration_failure = True
+                    page.start_button.setText("Retry (Create New Emulator)")
 
     def on_worker_cleanup(self):
         if self.worker is not None:

@@ -5,10 +5,13 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from installer.logger import close_logging
 from installer.stages import prepare, vscode
 
 
 class TestStage7(unittest.TestCase):
+    def tearDown(self):
+        close_logging()
     def test_parse_vscode_metadata(self):
         payload = {
             "url": "https://vscode.download.prss.microsoft.com/dbazure/download/stable/abc/VSCodeUserSetup-x64-1.148.0.exe",

@@ -1,11 +1,43 @@
 import ctypes
 import hashlib
-import os
 import shutil
+import urllib.error
 import urllib.request
-import winreg
 import zipfile
 from pathlib import Path
+
+from installer.env_manager import merge_path_entries, set_user_env
+
+
+class _MemoryStatusEx(ctypes.Structure):
+    _fields_ = [
+        ("dwLength", ctypes.c_ulong),
+        ("dwMemoryLoad", ctypes.c_ulong),
+        ("ullTotalPhys", ctypes.c_ulonglong),
+        ("ullAvailPhys", ctypes.c_ulonglong),
+        ("ullTotalPageFile", ctypes.c_ulonglong),
+        ("ullAvailPageFile", ctypes.c_ulonglong),
+        ("ullTotalVirtual", ctypes.c_ulonglong),
+        ("ullAvailVirtual", ctypes.c_ulonglong),
+        ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+    ]
+
+
+def get_system_memory_info() -> dict[str, float]:
+    """Return total and available physical memory in GiB on Windows."""
+    mem = _MemoryStatusEx(dwLength=ctypes.sizeof(_MemoryStatusEx))
+    if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(mem)):
+        return {"total_gib": 0.0, "available_gib": 0.0}
+    gib = 1024 ** 3
+    return {
+        "total_gib": mem.ullTotalPhys / gib,
+        "available_gib": mem.ullAvailPhys / gib,
+    }
+
+
+def get_total_ram_gib() -> float:
+    """Return total physical memory in GiB on Windows."""
+    return get_system_memory_info()["total_gib"]
 
 
 def verify_file_checksum(
@@ -48,29 +80,36 @@ def download_file(
     downloaded = 0
     chunk_size = 256 * 1024
 
-    with urllib.request.urlopen(request, timeout=60) as response, part_path.open("wb") as out:
-        total = expected_size or int(response.headers.get("Content-Length") or 0)
-        while True:
-            chunk = response.read(chunk_size)
-            if not chunk:
-                break
-            out.write(chunk)
-            downloaded += len(chunk)
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response, part_path.open("wb") as out:
+            total = expected_size or int(response.headers.get("Content-Length") or 0)
+            while True:
+                chunk = response.read(chunk_size)
+                if not chunk:
+                    break
+                out.write(chunk)
+                downloaded += len(chunk)
 
-            if on_progress:
-                mb_done = downloaded / (1024 * 1024)
-                if total > 0:
-                    mb_total = total / (1024 * 1024)
-                    pct = start_pct + int((downloaded / total) * span_pct)
-                    on_progress(
-                        f"Downloading {label} ({mb_done:.1f} / {mb_total:.1f} MB)...",
-                        min(99, pct),
-                    )
-                else:
-                    on_progress(
-                        f"Downloading {label} ({mb_done:.1f} MB)...",
-                        start_pct + span_pct // 2,
-                    )
+                if on_progress:
+                    mb_done = downloaded / (1024 * 1024)
+                    if total > 0:
+                        mb_total = total / (1024 * 1024)
+                        pct = start_pct + int((downloaded / total) * span_pct)
+                        on_progress(
+                            f"Downloading {label} ({mb_done:.1f} / {mb_total:.1f} MB)...",
+                            min(99, pct),
+                        )
+                    else:
+                        on_progress(
+                            f"Downloading {label} ({mb_done:.1f} MB)...",
+                            start_pct + span_pct // 2,
+                        )
+    except urllib.error.HTTPError as error:
+        raise RuntimeError(f"Download failed for {label} (HTTP {error.code}: {error.reason}).") from error
+    except urllib.error.URLError as error:
+        raise RuntimeError(f"Network error while downloading {label}: {error.reason}") from error
+    except TimeoutError as error:
+        raise RuntimeError(f"Download timed out for {label}.") from error
 
 
 def safe_extract_zip(zip_path: Path, dest_dir: Path):
@@ -82,57 +121,6 @@ def safe_extract_zip(zip_path: Path, dest_dir: Path):
             if dest_resolved != target and dest_resolved not in target.parents:
                 raise RuntimeError(f"Unsafe zip entry detected: {member.filename}")
         archive.extractall(dest_resolved)
-
-
-def merge_path_entries(existing_path: str, additions: list[str]) -> str:
-    """Append missing directories to a Windows PATH string without clobbering existing entries."""
-    entries = [entry for entry in existing_path.split(";") if entry.strip()]
-    normalized = {os.path.normcase(os.path.normpath(entry.strip())) for entry in entries}
-
-    for item in additions:
-        norm_item = os.path.normcase(os.path.normpath(item))
-        if norm_item not in normalized:
-            entries.append(item)
-            normalized.add(norm_item)
-
-    return ";".join(entries)
-
-
-def set_user_env(env_vars: dict[str, str] | None = None, path_additions: list[str] | None = None):
-    """Persist User environment variables and append missing PATH entries safely."""
-    env_vars = env_vars or {}
-    path_additions = path_additions or []
-
-    with winreg.OpenKey(
-        winreg.HKEY_CURRENT_USER,
-        "Environment",
-        0,
-        winreg.KEY_READ | winreg.KEY_WRITE,
-    ) as key:
-        for name, value in env_vars.items():
-            winreg.SetValueEx(key, name, 0, winreg.REG_SZ, value)
-
-        if path_additions:
-            try:
-                existing_path, value_type = winreg.QueryValueEx(key, "Path")
-            except FileNotFoundError:
-                existing_path, value_type = "", winreg.REG_EXPAND_SZ
-
-            updated_path = merge_path_entries(existing_path, path_additions)
-            reg_type = (
-                value_type
-                if value_type in (winreg.REG_SZ, winreg.REG_EXPAND_SZ)
-                else winreg.REG_EXPAND_SZ
-            )
-            winreg.SetValueEx(key, "Path", 0, reg_type, updated_path)
-
-    for name, value in env_vars.items():
-        os.environ[name] = value
-
-    if path_additions:
-        os.environ["PATH"] = merge_path_entries(os.environ.get("PATH", ""), path_additions)
-
-    ctypes.windll.user32.SendMessageTimeoutW(0xFFFF, 0x001A, 0, "Environment", 0x0002, 2000, None)
 
 
 def format_batch_command(args: list[str]) -> str:

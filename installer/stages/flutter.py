@@ -2,9 +2,12 @@ import json
 import os
 import shutil
 import subprocess
+import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
+from installer import env_manager
 from installer.common import (
     download_file,
     merge_path_entries,
@@ -13,6 +16,7 @@ from installer.common import (
     set_user_env,
     verify_file_checksum,
 )
+from installer.logger import CommandResult, log_command_result
 
 FLUTTER_RELEASES_URL = (
     "https://storage.googleapis.com/flutter_infra_release/releases/releases_windows.json"
@@ -52,9 +56,14 @@ def fetch_flutter_metadata(index_url: str = FLUTTER_RELEASES_URL, timeout: int =
         index_url,
         headers={"User-Agent": "FlutterToolkitInstaller/1.0"},
     )
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        payload = json.loads(response.read().decode("utf-8"))
-    return parse_flutter_metadata(payload)
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+        return parse_flutter_metadata(payload)
+    except urllib.error.URLError as error:
+        raise RuntimeError(f"Network error fetching Flutter metadata: {error.reason}") from error
+    except TimeoutError as error:
+        raise RuntimeError("Timed out fetching Flutter release metadata.") from error
 
 
 def find_git_dir() -> str | None:
@@ -75,50 +84,70 @@ def find_git_dir() -> str | None:
 
 
 def _run_flutter_command(flutter_bat: Path, args: list[str], env: dict, on_progress=None, pct: int = 90):
-    """Run a Flutter CLI command without blocking output."""
+    """Run a Flutter CLI command, streaming progress and logging command/exit/output."""
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    process = subprocess.Popen(
-        [str(flutter_bat), *args],
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        env=env,
-        creationflags=creationflags,
-    )
+    cmd = [str(flutter_bat), *args]
+    started = time.monotonic()
 
-    recent_lines = []
+    try:
+        process = subprocess.Popen(
+            cmd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+            creationflags=creationflags,
+        )
+    except FileNotFoundError as error:
+        raise RuntimeError(f"Flutter executable not found: {flutter_bat}") from error
+    except PermissionError as error:
+        raise RuntimeError(f"Permission denied executing Flutter CLI: {error}") from error
+
+    all_lines = []
     if process.stdout:
         for raw_line in process.stdout:
             line = raw_line.strip()
             if not line:
                 continue
-            recent_lines.append(line)
-            if len(recent_lines) > 15:
-                recent_lines.pop(0)
+            all_lines.append(line)
             if on_progress:
                 on_progress(line[:90], pct)
 
     return_code = process.wait()
+    log_command_result(
+        CommandResult(
+            command=cmd,
+            returncode=return_code,
+            stdout="\n".join(all_lines),
+            stderr="",
+            duration_sec=time.monotonic() - started,
+        ),
+        label="flutter-cli",
+    )
     if return_code != 0:
-        details = " | ".join(recent_lines[-5:]) if recent_lines else f"Exit code {return_code}"
-        raise RuntimeError(f"flutter {' '.join(args)} failed: {details}")
+        details = " | ".join(all_lines[-5:]) if all_lines else f"Exit code {return_code}"
+        raise RuntimeError(f"flutter {' '.join(args)} failed (exit {return_code}): {details}")
 
 
-def configure_flutter_env(flutter_dir: Path):
-    """Add Flutter bin directory to User PATH without overwriting existing entries."""
-    set_user_env(path_additions=[str(flutter_dir / "bin")])
+def configure_flutter_env(flutter_dir: Path, pub_cache_dir: Path | None = None):
+    """Persist Flutter PATH and PUB_CACHE in User environment and verify effective values."""
+    env_vars = {"PUB_CACHE": str(pub_cache_dir)} if pub_cache_dir else {}
+    set_user_env(env_vars=env_vars, path_additions=[str(flutter_dir / "bin")], persist=True)
 
 
 def run(config: dict, on_progress=None) -> dict:
-    """Download, verify, extract, and configure the stable Flutter SDK."""
-    root = Path(config["root_path"])
-    flutter_dir = Path(config.get("flutter", root / "flutter"))
-    android_dir = Path(config.get("android", root / "android-sdk"))
-    cache_dir = Path(config.get("cache", root / "cache"))
-    temp_dir = Path(config.get("temp", root / "temp"))
+    """Download, verify, extract, and configure the stable Flutter SDK and PUB_CACHE."""
+    paths = env_manager.resolve_install_paths(config["root_path"])
+    flutter_dir = Path(config.get("flutter", paths["flutter"]))
+    android_dir = Path(config.get("android", paths["android"]))
+    pub_cache_dir = Path(config.get("pub_cache", paths["pub_cache"]))
+    gradle_dir = Path(config.get("gradle_home", paths["gradle_home"]))
+    avd_dir = Path(config.get("avd_home", paths["avd_home"]))
+    cache_dir = Path(config.get("cache", paths["cache"]))
+    temp_dir = Path(config.get("temp", paths["temp"]))
 
     flutter_bat = flutter_dir / "bin" / "flutter.bat"
     extract_dir = temp_dir / "flutter_extract"
@@ -126,6 +155,8 @@ def run(config: dict, on_progress=None) -> dict:
     reused = flutter_bat.is_file()
 
     try:
+        pub_cache_dir.mkdir(parents=True, exist_ok=True)
+
         if reused:
             if on_progress:
                 on_progress("Existing Flutter SDK found; reusing.", 80)
@@ -176,19 +207,13 @@ def run(config: dict, on_progress=None) -> dict:
             raise RuntimeError("Flutter installation verification failed: flutter.bat is missing.")
 
         if on_progress:
-            on_progress("Configuring Flutter Android SDK path...", 90)
+            on_progress("Configuring Flutter Android SDK and Pub Cache...", 90)
 
-        env = os.environ.copy()
-        path_extras = [str(flutter_dir / "bin")]
         git_dir = find_git_dir()
-        if git_dir:
-            path_extras.append(git_dir)
-        env["PATH"] = merge_path_entries(env.get("PATH", ""), path_extras)
-        env["ANDROID_HOME"] = str(android_dir)
-        env["ANDROID_SDK_ROOT"] = str(android_dir)
-
         if not git_dir:
             raise RuntimeError("Git for Windows is required by Flutter CLI, but git.exe was not found.")
+
+        env = env_manager.build_process_env(config, extra_paths=[str(flutter_dir / "bin"), git_dir])
 
         _run_flutter_command(
             flutter_bat,
@@ -200,8 +225,14 @@ def run(config: dict, on_progress=None) -> dict:
 
         if config.get("configure_env", True):
             if on_progress:
-                on_progress("Adding Flutter to User PATH...", 96)
-            configure_flutter_env(flutter_dir)
+                on_progress("Configuring Flutter PATH and PUB_CACHE...", 96)
+            configure_flutter_env(flutter_dir, pub_cache_dir=pub_cache_dir)
+        else:
+            env_manager.set_user_env(
+                env_vars={"PUB_CACHE": str(pub_cache_dir)},
+                path_additions=[str(flutter_dir / "bin")],
+                persist=False,
+            )
 
         if on_progress:
             on_progress("Flutter SDK installed and configured.", 100)
@@ -217,6 +248,7 @@ def run(config: dict, on_progress=None) -> dict:
                 "flutter": str(flutter_dir),
                 "flutter_bin": str(flutter_dir / "bin"),
                 "flutter_bat": str(flutter_bat),
+                "pub_cache": str(pub_cache_dir),
             },
         }
 

@@ -1,8 +1,10 @@
 import shutil
+import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+from installer import android_cli, env_manager
 from installer.common import (
     download_file,
     move_directory_contents,
@@ -18,10 +20,15 @@ def fetch_cmdline_tools_metadata(index_url: str = ANDROID_REPO_INDEX_URL, timeou
     """Fetch download metadata for the latest Windows Android command-line tools."""
     request = urllib.request.Request(
         index_url,
-        headers={"User-Agent": "FlutterToolkitInstaller/1.0"}
+        headers={"User-Agent": "FlutterToolkitInstaller/1.0"},
     )
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        xml_bytes = response.read()
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            xml_bytes = response.read()
+    except urllib.error.URLError as error:
+        raise RuntimeError(f"Network error fetching Android command-line tools metadata: {error.reason}") from error
+    except TimeoutError as error:
+        raise RuntimeError("Timed out fetching Android command-line tools metadata.") from error
 
     root = ET.fromstring(xml_bytes)
 
@@ -59,12 +66,19 @@ def fetch_cmdline_tools_metadata(index_url: str = ANDROID_REPO_INDEX_URL, timeou
 
 
 def _resolve_paths(config: dict) -> dict:
-    root = Path(config["root_path"])
+    paths = env_manager.resolve_install_paths(config["root_path"])
     return {
-        "android": Path(config.get("android", root / "android-sdk")),
-        "cache": Path(config.get("cache", root / "cache")),
-        "temp": Path(config.get("temp", root / "temp")),
+        "android": Path(config.get("android", paths["android"])),
+        "cache": Path(config.get("cache", paths["cache"])),
+        "temp": Path(config.get("temp", paths["temp"])),
     }
+
+
+def _has_any_cli(bin_dir: Path) -> bool:
+    return any(
+        (bin_dir / name).is_file()
+        for name in ("android.exe", "android.bat", "sdkmanager.bat", "sdkmanager.cmd")
+    )
 
 
 def run(config: dict, on_progress=None) -> dict:
@@ -77,7 +91,8 @@ def run(config: dict, on_progress=None) -> dict:
     latest_dir = android_dir / "cmdline-tools" / "latest"
     sdkmanager_bat = latest_dir / "bin" / "sdkmanager.bat"
 
-    if sdkmanager_bat.is_file():
+    if _has_any_cli(latest_dir / "bin"):
+        cli_info = android_cli.detect_android_cli(android_dir, latest_dir)
         if on_progress:
             on_progress("Existing Android command-line tools found; reusing.", 100)
         return {
@@ -86,7 +101,10 @@ def run(config: dict, on_progress=None) -> dict:
             "data": {
                 "android": str(android_dir),
                 "cmdline_tools": str(latest_dir),
-                "sdkmanager": str(sdkmanager_bat),
+                "sdkmanager": str(cli_info.sdkmanager_path or sdkmanager_bat),
+                "android_cli_mode": cli_info.mode,
+                "android_cli_exe": str(cli_info.executable),
+                "cmdline_tools_version": cli_info.version,
             },
         }
 
@@ -132,13 +150,15 @@ def run(config: dict, on_progress=None) -> dict:
         safe_extract_zip(cached_zip, extract_dir)
 
         source_dir = extract_dir / "cmdline-tools"
-        if not (source_dir / "bin" / "sdkmanager.bat").is_file():
-            raise RuntimeError("Extracted archive did not contain cmdline-tools/bin/sdkmanager.bat.")
+        if not _has_any_cli(source_dir / "bin"):
+            raise RuntimeError("Extracted archive did not contain cmdline-tools/bin CLI executables.")
 
         move_directory_contents(source_dir, latest_dir)
 
-        if not sdkmanager_bat.is_file():
-            raise RuntimeError("Installation verification failed: sdkmanager.bat is missing.")
+        if not _has_any_cli(latest_dir / "bin"):
+            raise RuntimeError("Installation verification failed: Android command-line tools CLI is missing.")
+
+        cli_info = android_cli.detect_android_cli(android_dir, latest_dir)
 
         if on_progress:
             on_progress("Android command-line tools installed.", 100)
@@ -149,7 +169,10 @@ def run(config: dict, on_progress=None) -> dict:
             "data": {
                 "android": str(android_dir),
                 "cmdline_tools": str(latest_dir),
-                "sdkmanager": str(sdkmanager_bat),
+                "sdkmanager": str(cli_info.sdkmanager_path or sdkmanager_bat),
+                "android_cli_mode": cli_info.mode,
+                "android_cli_exe": str(cli_info.executable),
+                "cmdline_tools_version": cli_info.version,
             },
         }
 

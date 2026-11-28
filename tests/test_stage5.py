@@ -10,6 +10,7 @@ from unittest.mock import patch
 from PySide6.QtCore import QCoreApplication
 from PySide6.QtWidgets import QApplication
 
+from installer.logger import close_logging
 from installer.stages import android_sdk, android_tools, prepare
 from installer.worker import InstallWorker
 from ui.window import MainWindow
@@ -20,6 +21,9 @@ class TestStage5(unittest.TestCase):
     def setUpClass(cls):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         cls.app = QApplication.instance() or QApplication(sys.argv)
+
+    def tearDown(self):
+        close_logging()
 
     def test_prepare_reports_progress(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -129,7 +133,10 @@ class TestStage5(unittest.TestCase):
 
             def fake_run_sdkmanager(bat, sdk_dir, args, env, accept_prompts=False, on_progress=None, base_pct=0, span_pct=50):
                 calls.append(args)
-                if args != ["--licenses"]:
+                if args == ["--licenses"]:
+                    (sdk_dir / "licenses").mkdir(parents=True, exist_ok=True)
+                    (sdk_dir / "licenses" / "android-sdk-license").write_text("accepted\n", encoding="utf-8")
+                else:
                     (sdk_dir / "platform-tools").mkdir(parents=True, exist_ok=True)
                     (sdk_dir / "platform-tools" / "adb.exe").write_text("", encoding="utf-8")
                     (sdk_dir / "platforms" / "android-36").mkdir(parents=True, exist_ok=True)
@@ -147,11 +154,73 @@ class TestStage5(unittest.TestCase):
                 self.assertEqual(calls[0], ["--licenses"])
                 self.assertEqual(calls[1], ["platform-tools", "platforms;android-36", "build-tools;36.1.0"])
 
-                # Second run detects installed components and only checks licenses
+                # Second run detects installed components and accepted licenses without re-running sdkmanager
                 calls.clear()
                 res2 = android_sdk.run({"root_path": str(root), "configure_env": False})
                 self.assertTrue(res2["success"])
-                self.assertEqual(calls, [["--licenses"]])
+                self.assertEqual(calls, [])
+
+    def test_android_sdk_stage_modern_android_cli_accepts_licenses_during_install(self):
+        from installer import android_cli
+        from installer.logger import CommandResult
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            android_dir = root / "android-sdk"
+            bin_dir = android_dir / "cmdline-tools" / "latest" / "bin"
+            bin_dir.mkdir(parents=True, exist_ok=True)
+            (bin_dir / "android.exe").write_text("", encoding="utf-8")
+            (bin_dir / "sdkmanager.bat").write_text(
+                '@echo off\r\n"%SCRIPT_DIR%android.exe" --sdk="!SDK_ROOT!" sdk %*\r\n',
+                encoding="utf-8",
+            )
+
+            cli_info = android_cli.AndroidCliInfo(
+                mode="android_cli",
+                executable=bin_dir / "android.exe",
+                cmdline_tools_dir=android_dir / "cmdline-tools" / "latest",
+                version="23.0",
+                sdkmanager_path=bin_dir / "sdkmanager.bat",
+                supports_licenses_subcommand=False,
+                sdkmanager_is_forwarding=True,
+            )
+
+            captured_cmds = []
+
+            def fake_stream(exe, cmd, env, accept_prompts=False, on_progress=None, base_pct=0, span_pct=50, label=""):
+                captured_cmds.append(cmd)
+                if "install" in cmd:
+                    (android_dir / "licenses").mkdir(parents=True, exist_ok=True)
+                    (android_dir / "licenses" / "android-sdk-license").write_text("24333f8a63\n", encoding="utf-8")
+                    (android_dir / "platform-tools").mkdir(parents=True, exist_ok=True)
+                    (android_dir / "platform-tools" / "adb.exe").write_text("", encoding="utf-8")
+                    (android_dir / "platforms" / "android-36").mkdir(parents=True, exist_ok=True)
+                    (android_dir / "build-tools" / "36.1.0").mkdir(parents=True, exist_ok=True)
+                return CommandResult(cmd, 0, "Installed", "", 0.1)
+
+            with patch("installer.stages.android_sdk.find_java_home", return_value=r"C:\Program Files\Java\jdk-21"), \
+                 patch("installer.android_cli.detect_android_cli", return_value=cli_info), \
+                 patch("installer.stages.android_sdk.select_latest_sdk_packages", return_value={
+                     "platform_tools": "platform-tools",
+                     "platform": "platforms;android-36",
+                     "build_tools": "build-tools;36.1.0",
+                 }), \
+                 patch("installer.android_cli.run_cli_streaming", side_effect=fake_stream):
+                res = android_sdk.run({"root_path": str(root), "configure_env": False})
+                self.assertTrue(res["success"], res["message"])
+                self.assertEqual(len(captured_cmds), 1)
+                self.assertEqual(
+                    captured_cmds[0],
+                    [
+                        str(bin_dir / "android.exe"),
+                        f"--sdk={android_dir}",
+                        "sdk",
+                        "install",
+                        "platform-tools",
+                        "platforms/android-36",
+                        "build-tools/36.1.0",
+                    ],
+                )
 
     def test_run_sdkmanager_preserves_semicolons_and_equals_in_batch_args(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -198,7 +267,10 @@ class TestStage5(unittest.TestCase):
             sdkmanager_bat.write_text("@echo off\r\n", encoding="utf-8")
 
             def fake_run_sdkmanager(bat, sdk_dir, args, env, accept_prompts=False, on_progress=None, base_pct=0, span_pct=50):
-                if args != ["--licenses"]:
+                if args == ["--licenses"]:
+                    (sdk_dir / "licenses").mkdir(parents=True, exist_ok=True)
+                    (sdk_dir / "licenses" / "android-sdk-license").write_text("accepted\n", encoding="utf-8")
+                else:
                     (sdk_dir / "platform-tools").mkdir(parents=True, exist_ok=True)
                     (sdk_dir / "platform-tools" / "adb.exe").write_text("", encoding="utf-8")
 
