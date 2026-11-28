@@ -493,7 +493,7 @@ def list_avds_via_avdmanager(avdmanager_bat: Path, env: dict[str, str]) -> dict[
     return parse_avdmanager_list_output(res.stdout)
 
 
-def _find_existing_avds(avd_home: Path) -> list[str]:
+def find_existing_avds(avd_home: Path) -> list[str]:
     if not avd_home.is_dir():
         return []
     avds = []
@@ -644,7 +644,7 @@ def run(config: dict, on_progress=None) -> dict:
     )
     migration_policy = config.get("avd_migration_policy", "migrate")
     recreate_on_failure = bool(config.get("recreate_on_migration_failure", False))
-    existing_avds = _find_existing_avds(avd_home)
+    existing_avds = find_existing_avds(avd_home)
     migrated_avds: list[dict] = []
     migration_issues: list[str] = []
 
@@ -669,7 +669,7 @@ def run(config: dict, on_progress=None) -> dict:
                 except Exception as mig_err:
                     migration_issues.append(f"{item['name']}: {mig_err}")
 
-            existing_avds = _find_existing_avds(avd_home)
+            existing_avds = find_existing_avds(avd_home)
             if not existing_avds and migration_issues and not recreate_on_failure:
                 return {
                     "success": False,
@@ -813,14 +813,14 @@ def run(config: dict, on_progress=None) -> dict:
         if not emulator_exe.is_file():
             raise RuntimeError("Emulator installation failed: emulator.exe not found.")
 
-        existing_avds = _find_existing_avds(avd_home)
+        existing_avds = find_existing_avds(avd_home)
         avd_name = existing_avds[0] if existing_avds else DEFAULT_AVD_NAME
 
         same_as_default = (
             env_manager.normalize_win_path(str(default_avd_home))
             == env_manager.normalize_win_path(str(avd_home))
         )
-        default_before = set() if same_as_default else set(_find_existing_avds(default_avd_home))
+        default_before = set() if same_as_default else set(find_existing_avds(default_avd_home))
 
         if existing_avds:
             if on_progress:
@@ -836,7 +836,7 @@ def run(config: dict, on_progress=None) -> dict:
             apply_lightweight_avd_config(avd_home / f"{avd_name}.avd" / "config.ini")
 
         if not same_as_default:
-            default_after = set(_find_existing_avds(default_avd_home))
+            default_after = set(find_existing_avds(default_avd_home))
             unexpected = sorted(default_after - default_before)
             if unexpected:
                 raise RuntimeError(

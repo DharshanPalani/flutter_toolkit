@@ -1,0 +1,145 @@
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from PySide6.QtCore import QCoreApplication, QEvent, QEventLoop, QTimer
+from PySide6.QtWidgets import QApplication
+
+from ui.project_controller import ProjectController
+
+
+class TestProjectController(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        cls.app = QApplication.instance() or QApplication(sys.argv)
+
+    def test_create_project_runs_flutter_and_reports_created_project(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            parent = root / "parent folder"
+            parent.mkdir()
+            flutter_bin = root / "flutter" / "bin"
+            flutter_bin.mkdir(parents=True)
+            flutter_bat = flutter_bin / "flutter.bat"
+            flutter_bat.write_text(
+                '@echo off\r\n'
+                'if not "%~1"=="create" exit /b 2\r\n'
+                'mkdir "%~6" >nul 2>nul\r\n'
+                'echo name: sample_app>"%~6\\pubspec.yaml"\r\n',
+                encoding="utf-8",
+            )
+
+            controller = ProjectController()
+            controller.set_installation({
+                "root_path": str(root),
+                "paths": {
+                    "flutter": str(root / "flutter"),
+                    "android": str(root / "android-sdk"),
+                    "avd_home": str(root / "android-avd"),
+                },
+            })
+            loop = QEventLoop()
+            created = []
+            failures = []
+
+            controller.project_created.connect(
+                lambda path, platforms: (created.append((path, platforms)), loop.quit())
+            )
+            controller.status_changed.connect(
+                lambda message, success: (
+                    failures.append(message) if not success else None,
+                    loop.quit() if not success else None,
+                )
+            )
+            QTimer.singleShot(15000, loop.quit)
+
+            with patch.dict(os.environ, {"JAVA_HOME": str(root / "java")}, clear=False):
+                controller.create_project(parent, "sample_app", ("android",))
+                loop.exec()
+
+            controller.deleteLater()
+            QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+            self.app.processEvents()
+
+            self.assertFalse(failures, failures)
+            self.assertEqual(len(created), 1)
+            self.assertEqual(created[0][1], ("android",))
+            self.assertTrue((parent / "sample_app" / "pubspec.yaml").is_file())
+
+    def test_reload_and_stop_keys_reach_flutter_run_stdin(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            flutter_bin = root / "flutter" / "bin"
+            flutter_bin.mkdir(parents=True)
+            project_path = root / "project folder"
+            project_path.mkdir()
+            (project_path / "pubspec.yaml").write_text("name: sample_app\n", encoding="utf-8")
+            keys_file = root / "flutter_keys.txt"
+            flutter_bat = flutter_bin / "flutter.bat"
+            flutter_bat.write_text(
+                '@echo off\r\n'
+                f'echo %* > "{keys_file}"\r\n'
+                'set /p first=\r\n'
+                f'echo first=%first%>>"{keys_file}"\r\n'
+                'set /p second=\r\n'
+                f'echo second=%second%>>"{keys_file}"\r\n',
+                encoding="utf-8",
+            )
+
+            controller = ProjectController()
+            controller.set_installation({
+                "root_path": str(root),
+                "paths": {
+                    "flutter": str(root / "flutter"),
+                    "android": str(root / "android-sdk"),
+                },
+            })
+            controller.set_project({
+                "name": "sample_app",
+                "path": str(project_path),
+                "platforms": ["android"],
+            })
+            loop = QEventLoop()
+            stop_timer = QTimer()
+            stop_timer.setInterval(50)
+            stop_sent = [False]
+
+            def on_run_state(running, can_reload):
+                if running and can_reload:
+                    controller.reload_project()
+                elif not running:
+                    loop.quit()
+
+            def stop_after_reload():
+                if keys_file.is_file() and "first=r" in keys_file.read_text(encoding="utf-8"):
+                    if not stop_sent[0]:
+                        stop_sent[0] = True
+                        controller.stop_project()
+
+            controller.run_state_changed.connect(on_run_state)
+            stop_timer.timeout.connect(stop_after_reload)
+            QTimer.singleShot(15000, loop.quit)
+
+            with patch.dict(os.environ, {"JAVA_HOME": str(root / "java")}, clear=False):
+                controller._start_flutter("emulator-5554")
+                stop_timer.start()
+                loop.exec()
+
+            stop_timer.stop()
+            controller.shutdown()
+            controller.deleteLater()
+            QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+            self.app.processEvents()
+
+            self.assertTrue(stop_sent[0], "Flutter did not receive the reload command.")
+            keys = keys_file.read_text(encoding="utf-8")
+            self.assertIn("first=r", keys)
+            self.assertIn("second=q", keys)
+
+
+if __name__ == "__main__":
+    unittest.main()

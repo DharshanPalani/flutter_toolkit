@@ -21,6 +21,7 @@ def _empty_state() -> dict:
     return {
         "version": STATE_VERSION,
         "installations": {},
+        "active_installation": None,
         "environment": {
             "variables": {},
             "path_entries": {},
@@ -42,9 +43,15 @@ def _read_state(required: bool = False) -> dict:
     if not isinstance(state, dict) or state.get("version") != STATE_VERSION:
         raise ValueError(f"Unsupported installer state version in {state_path}.")
     installations = state.get("installations")
+    active_installation = state.get("active_installation")
     environment = state.get("environment")
     if not isinstance(installations, dict) or not isinstance(environment, dict):
         raise ValueError(f"Invalid installer state structure in {state_path}.")
+    if active_installation is not None and (
+        not isinstance(active_installation, str)
+        or active_installation not in installations
+    ):
+        raise ValueError(f"Invalid active installation in {state_path}.")
     for installation in installations.values():
         if (
             not isinstance(installation, dict)
@@ -137,6 +144,7 @@ def mark_installation_complete(root_path: str | Path):
         raise ValueError(f"No installation record found for {root_path}.")
 
     installation["completed"] = True
+    state["active_installation"] = root_key
     _write_state(state)
 
 
@@ -154,6 +162,31 @@ def is_installation_complete(root_path: str | Path | None = None) -> bool:
         installations = [installation] if installation is not None else []
 
     return any(_installation_has_required_files(item) for item in installations)
+
+
+def get_completed_installation() -> dict | None:
+    """Return a completed installation record suitable for project tooling."""
+    state_path = get_state_path()
+    if not state_path.is_file():
+        return None
+
+    state = _read_state(required=True)
+    active_installation = state.get("active_installation")
+    if active_installation is not None:
+        installation = state["installations"].get(active_installation)
+        if installation and _installation_has_required_files(installation):
+            return {
+                **installation,
+                "environment": state["environment"],
+            }
+
+    for installation in state["installations"].values():
+        if _installation_has_required_files(installation):
+            return {
+                **installation,
+                "environment": state["environment"],
+            }
+    return None
 
 
 def _installation_has_required_files(installation: dict) -> bool:

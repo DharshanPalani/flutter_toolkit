@@ -1,11 +1,14 @@
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QStackedWidget, QMessageBox
+    QWidget, QVBoxLayout, QStackedWidget, QMessageBox,
+    QFileDialog, QInputDialog, QLineEdit
 )
 
 from ui.pages.welcome import WelcomePage
 from ui.pages.directory import DirectoryPage, _default_install_path
 from ui.pages.requirements import RequirementsPage
 from ui.pages.installation import InstallationPage
+from ui.pages.projects import ProjectPage
+from ui.project_controller import ProjectController
 
 from installer.stages import (
     system_check, prepare, android_tools, android_sdk,
@@ -13,8 +16,9 @@ from installer.stages import (
 )
 from installer.worker import InstallWorker
 from installer.install_state import (
-    begin_install, is_installation_complete, mark_installation_complete
+    begin_install, get_completed_installation, mark_installation_complete
 )
+from installer import project_manager, project_state
 
 
 class MainWindow(QWidget):
@@ -22,20 +26,25 @@ class MainWindow(QWidget):
     def __init__(self):
         super().__init__()
 
-        self.setWindowTitle("Flutter Installer")
+        self.setWindowTitle("Flutter Toolkit")
         self.setFixedSize(480, 410)
 
         self.installation_path = _default_install_path()
+        self.installed_environment = None
         self.system_check_data = {}
         self.recreate_on_migration_failure = False
         self.worker = None
+        self.project_controller = ProjectController(self)
 
         self.setup_ui()
         self.connect_signals()
         try:
+            self.installed_environment = get_completed_installation()
             self.welcome_page.set_installation_complete(
-                is_installation_complete()
+                self.installed_environment is not None
             )
+            if self.installed_environment:
+                self._show_project_manager()
         except (OSError, ValueError) as error:
             QMessageBox.warning(
                 self,
@@ -53,11 +62,13 @@ class MainWindow(QWidget):
         self.directory_page = DirectoryPage()
         self.requirements_page = RequirementsPage()
         self.installation_page = InstallationPage()
+        self.project_page = ProjectPage()
 
         self.pages.addWidget(self.welcome_page)
         self.pages.addWidget(self.directory_page)
         self.pages.addWidget(self.requirements_page)
         self.pages.addWidget(self.installation_page)
+        self.pages.addWidget(self.project_page)
 
         layout.addWidget(self.pages)
 
@@ -84,6 +95,33 @@ class MainWindow(QWidget):
 
         self.installation_page.start_button.clicked.connect(
             self.start_installation
+        )
+        self.project_page.create_project_clicked.connect(
+            self.create_project
+        )
+        self.project_page.choose_project_clicked.connect(
+            self.choose_project
+        )
+        self.project_page.open_project_clicked.connect(
+            self.open_project
+        )
+        self.project_page.run_project_clicked.connect(
+            self.run_project
+        )
+        self.project_page.reload_project_clicked.connect(
+            self.project_controller.reload_project
+        )
+        self.project_controller.status_changed.connect(
+            self.project_page.set_status
+        )
+        self.project_controller.output_received.connect(
+            self.project_page.append_output
+        )
+        self.project_controller.project_created.connect(
+            self.on_project_created
+        )
+        self.project_controller.run_state_changed.connect(
+            self.project_page.set_running
         )
 
     # Navigation
@@ -117,6 +155,107 @@ class MainWindow(QWidget):
 
     def show_installation(self):
         self.pages.setCurrentWidget(self.installation_page)
+
+    def _show_project_manager(self):
+        self.project_controller.set_installation(self.installed_environment)
+        try:
+            project = project_state.get_active_project()
+        except (OSError, ValueError) as error:
+            self.project_page.set_status(
+                f"Could not read saved project data: {error}",
+                success=False,
+            )
+            project = None
+        self.project_controller.set_project(project)
+        self.project_page.set_project(project)
+        self.pages.setCurrentWidget(self.project_page)
+
+    def create_project(self):
+        parent_path = QFileDialog.getExistingDirectory(
+            self,
+            "Choose a Parent Folder for the New Flutter Project",
+        )
+        if not parent_path:
+            return
+
+        project_name, accepted = QInputDialog.getText(
+            self,
+            "Create Flutter Project",
+            "Project name:",
+            QLineEdit.EchoMode.Normal,
+            "my_flutter_app",
+        )
+        if not accepted:
+            return
+
+        self.project_page.clear_output()
+        try:
+            self.project_controller.create_project(
+                parent_path,
+                project_name,
+                project_manager.SUPPORTED_FLUTTER_PLATFORMS,
+            )
+        except (OSError, RuntimeError, ValueError) as error:
+            self.project_page.set_status(str(error), success=False)
+
+    def on_project_created(self, path: str, platforms: tuple[str, ...]):
+        try:
+            project = project_state.save_project(path, list(platforms))
+        except (OSError, ValueError) as error:
+            self.project_page.set_status(
+                f"Project created, but its path could not be saved: {error}",
+                success=False,
+            )
+            return
+        self._select_project(project)
+
+    def choose_project(self):
+        project_path = QFileDialog.getExistingDirectory(
+            self,
+            "Choose an Existing Flutter Project",
+        )
+        if not project_path:
+            return
+        try:
+            project = project_state.save_project(
+                project_path,
+                project_manager.detect_project_platforms(project_path),
+            )
+        except (OSError, ValueError) as error:
+            self.project_page.set_status(str(error), success=False)
+            return
+        self._select_project(project)
+
+    def _select_project(self, project: dict):
+        self.project_controller.set_project(project)
+        self.project_page.set_project(project)
+        self.project_page.clear_output()
+        self.project_page.set_status("Project selected.", success=True)
+
+    def open_project(self):
+        try:
+            self.project_controller.open_project_in_vscode()
+        except (OSError, RuntimeError, ValueError) as error:
+            self.project_page.set_status(str(error), success=False)
+
+    def run_project(self):
+        try:
+            self.project_controller.run_project(self._choose_avd)
+        except (OSError, RuntimeError, ValueError) as error:
+            self.project_page.set_status(str(error), success=False)
+
+    def _choose_avd(self, avds: list[str]) -> str | None:
+        if len(avds) == 1:
+            return avds[0]
+        selected, accepted = QInputDialog.getItem(
+            self,
+            "Choose Android Emulator",
+            "Select an emulator to run:",
+            avds,
+            0,
+            False,
+        )
+        return selected if accepted else None
 
     # System check
 
@@ -296,6 +435,15 @@ class MainWindow(QWidget):
             page.update_progress("Installation complete", 100, "All required checks verified.")
             page.set_status(message, success=True)
             page.start_button.setText("Installation Complete")
+            try:
+                self.installed_environment = get_completed_installation()
+            except (OSError, ValueError) as error:
+                page.set_status(
+                    f"Installation completed, but its saved state could not be read: {error}",
+                    success=False,
+                )
+                return
+            self._show_project_manager()
         else:
             page.set_status(message, success=False)
             page.start_button.setEnabled(True)
@@ -317,3 +465,7 @@ class MainWindow(QWidget):
         if self.worker is not None:
             self.worker.deleteLater()
             self.worker = None
+
+    def closeEvent(self, event):
+        self.project_controller.shutdown()
+        super().closeEvent(event)

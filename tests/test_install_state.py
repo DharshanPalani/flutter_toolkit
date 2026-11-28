@@ -70,6 +70,8 @@ class TestInstallState(unittest.TestCase):
                 self.assertFalse(install_state.is_installation_complete(root))
                 install_state.mark_installation_complete(root)
                 self.assertTrue(install_state.is_installation_complete(root))
+                state = json.loads(install_state.get_state_path().read_text(encoding="utf-8"))
+                self.assertEqual(state["active_installation"], os.path.normcase(os.path.abspath(root)))
 
                 adb.unlink()
                 self.assertFalse(install_state.is_installation_complete(root))

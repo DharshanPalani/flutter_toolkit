@@ -11,7 +11,7 @@ def create_header():
         font-size: 24px;
     """)
 
-    name = QLabel("Flutter Installer")
+    name = QLabel("Flutter Toolkit")
     name.setStyleSheet("""
         color: #171717;
         font-size: 15px;
@@ -26,7 +26,7 @@ def create_header():
 
 
 def create_footer():
-    footer = QLabel("Flutter Environment Setup · v1.0")
+    footer = QLabel("Flutter Toolkit")
     footer.setStyleSheet("""
         color: #A3A3A3;
         font-size: 11px;
