@@ -50,8 +50,16 @@ def _read_state(required: bool = False) -> dict:
             not isinstance(installation, dict)
             or not isinstance(installation.get("root_path"), str)
             or not isinstance(installation.get("paths"), dict)
+            or any(
+                not isinstance(name, str) or not isinstance(path, str)
+                for name, path in installation["paths"].items()
+            )
             or not isinstance(installation.get("created_directories"), list)
             or any(not isinstance(path, str) for path in installation["created_directories"])
+            or (
+                "completed" in installation
+                and not isinstance(installation["completed"], bool)
+            )
         ):
             raise ValueError(f"Invalid installation record in {state_path}.")
         known_paths = {
@@ -115,8 +123,59 @@ def begin_install(root_path: str | Path):
         "root_path": str(root),
         "paths": {name: str(path) for name, path in paths.items()},
         "created_directories": created_directories,
+        "completed": False,
     }
     _write_state(state)
+
+
+def mark_installation_complete(root_path: str | Path):
+    """Persist that the final installation verification passed."""
+    root_key = _path_key(root_path)
+    state = _read_state(required=True)
+    installation = state["installations"].get(root_key)
+    if installation is None:
+        raise ValueError(f"No installation record found for {root_path}.")
+
+    installation["completed"] = True
+    _write_state(state)
+
+
+def is_installation_complete(root_path: str | Path | None = None) -> bool:
+    """Check the recorded installation status and essential installed files."""
+    state_path = get_state_path()
+    if not state_path.is_file():
+        return False
+
+    state = _read_state(required=True)
+    if root_path is None:
+        installations = state["installations"].values()
+    else:
+        installation = state["installations"].get(_path_key(root_path))
+        installations = [installation] if installation is not None else []
+
+    return any(_installation_has_required_files(item) for item in installations)
+
+
+def _installation_has_required_files(installation: dict) -> bool:
+    if "completed" in installation and not installation["completed"]:
+        return False
+
+    paths = installation["paths"]
+    flutter_dir = Path(paths.get("flutter", Path(installation["root_path"]) / "flutter"))
+    android_dir = Path(paths.get("android", Path(installation["root_path"]) / "android-sdk"))
+    required_files = (
+        flutter_dir / "bin" / "flutter.bat",
+        android_dir / "cmdline-tools" / "latest" / "bin" / "sdkmanager.bat",
+        android_dir / "platform-tools" / "adb.exe",
+    )
+    if not all(path.is_file() for path in required_files):
+        return False
+
+    for package_directory in ("platforms", "build-tools", "ndk"):
+        directory = android_dir / package_directory
+        if not directory.is_dir() or not any(directory.iterdir()):
+            return False
+    return True
 
 
 def record_environment_changes(env_vars: dict[str, str], path_additions: list[str]):

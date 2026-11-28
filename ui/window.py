@@ -12,7 +12,9 @@ from installer.stages import (
     flutter, vscode, emulator, verification
 )
 from installer.worker import InstallWorker
-from installer.install_state import begin_install
+from installer.install_state import (
+    begin_install, is_installation_complete, mark_installation_complete
+)
 
 
 class MainWindow(QWidget):
@@ -30,6 +32,16 @@ class MainWindow(QWidget):
 
         self.setup_ui()
         self.connect_signals()
+        try:
+            self.welcome_page.set_installation_complete(
+                is_installation_complete()
+            )
+        except (OSError, ValueError) as error:
+            QMessageBox.warning(
+                self,
+                "Could Not Read Installation State",
+                f"The saved installation state could not be read: {error}",
+            )
 
     def setup_ui(self):
         layout = QVBoxLayout(self)
@@ -269,6 +281,17 @@ class MainWindow(QWidget):
             page.show_verification_results(results)
 
         if success:
+            try:
+                mark_installation_complete(self.installation_path)
+            except (OSError, ValueError, RuntimeError) as error:
+                page.set_status(
+                    f"Installation succeeded, but its completion state could not be saved: {error}",
+                    success=False,
+                )
+                page.start_button.setEnabled(True)
+                page.start_button.setText("Retry")
+                return
+
             self.recreate_on_migration_failure = False
             page.update_progress("Installation complete", 100, "All required checks verified.")
             page.set_status(message, success=True)

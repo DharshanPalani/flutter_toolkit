@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QApplication
 
 from installer.logger import close_logging
 from installer.stages import verification
+from ui.pages.welcome import WelcomePage
 from ui.window import MainWindow
 
 
@@ -21,6 +22,17 @@ class TestStage9(unittest.TestCase):
 
     def tearDown(self):
         close_logging()
+
+    def test_welcome_page_hides_install_button_when_complete(self):
+        page = WelcomePage()
+
+        page.set_installation_complete(True)
+        self.assertTrue(page.install_button.isHidden())
+        self.assertFalse(page.ready_label.isHidden())
+
+        page.set_installation_complete(False)
+        self.assertFalse(page.install_button.isHidden())
+        self.assertTrue(page.ready_label.isHidden())
 
     def _create_fake_layout(self, root: Path, with_emulator: bool = True):
         flutter_bin = root / "flutter" / "bin"

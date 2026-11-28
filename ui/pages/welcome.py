@@ -42,13 +42,25 @@ class WelcomePage(QWidget):
         layout.addWidget(description)
         layout.addStretch()
 
-        install_button = QPushButton("Install Flutter")
-        install_button.setFixedHeight(44)
+        self.install_button = QPushButton("Install Flutter")
+        self.install_button.setFixedHeight(44)
 
-        install_button.clicked.connect(
+        self.install_button.clicked.connect(
             self.install_clicked.emit
         )
 
-        layout.addWidget(install_button)
+        self.ready_label = QLabel("Your Flutter development environment is ready.")
+        self.ready_label.setWordWrap(True)
+        self.ready_label.setStyleSheet(
+            "color: #16A34A; font-size: 13px; font-weight: bold;"
+        )
+        self.ready_label.hide()
+
+        layout.addWidget(self.install_button)
+        layout.addWidget(self.ready_label)
         layout.addSpacing(8)
         layout.addWidget(create_footer())
+
+    def set_installation_complete(self, complete):
+        self.install_button.setVisible(not complete)
+        self.ready_label.setVisible(complete)

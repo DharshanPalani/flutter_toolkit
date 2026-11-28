@@ -37,6 +37,7 @@ class TestInstallState(unittest.TestCase):
                 state = json.loads(state_path.read_text(encoding="utf-8"))
                 installation = next(iter(state["installations"].values()))
                 self.assertEqual(installation["root_path"], str(root))
+                self.assertFalse(installation["completed"])
                 self.assertEqual(installation["paths"]["android"], str(root / "android-sdk"))
                 self.assertIn(str(root / "android-sdk"), installation["created_directories"])
                 self.assertEqual(
@@ -47,6 +48,57 @@ class TestInstallState(unittest.TestCase):
                     list(state["environment"]["path_entries"].values()),
                     [r"C:\new\flutter\bin"],
                 )
+
+    def test_installation_completion_requires_verified_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            appdata = Path(tmp) / "appdata"
+            root = Path(tmp) / "install"
+
+            with patch.dict(os.environ, {"APPDATA": str(appdata)}, clear=False):
+                install_state.begin_install(root)
+                paths = env_manager.resolve_install_paths(root)
+                flutter_bat = paths["flutter"] / "bin" / "flutter.bat"
+                sdkmanager = paths["android"] / "cmdline-tools" / "latest" / "bin" / "sdkmanager.bat"
+                adb = paths["android"] / "platform-tools" / "adb.exe"
+                for file_path in (flutter_bat, sdkmanager, adb):
+                    file_path.parent.mkdir(parents=True, exist_ok=True)
+                    file_path.touch()
+                for name in ("platforms", "build-tools", "ndk"):
+                    package = paths["android"] / name / "installed"
+                    package.mkdir(parents=True)
+
+                self.assertFalse(install_state.is_installation_complete(root))
+                install_state.mark_installation_complete(root)
+                self.assertTrue(install_state.is_installation_complete(root))
+
+                adb.unlink()
+                self.assertFalse(install_state.is_installation_complete(root))
+
+    def test_legacy_installation_state_detects_complete_sdk(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            appdata = Path(tmp) / "appdata"
+            root = Path(tmp) / "install"
+
+            with patch.dict(os.environ, {"APPDATA": str(appdata)}, clear=False):
+                install_state.begin_install(root)
+                state_path = install_state.get_state_path()
+                state = json.loads(state_path.read_text(encoding="utf-8"))
+                installation = next(iter(state["installations"].values()))
+                installation.pop("completed")
+                state_path.write_text(json.dumps(state), encoding="utf-8")
+
+                paths = env_manager.resolve_install_paths(root)
+                for file_path in (
+                    paths["flutter"] / "bin" / "flutter.bat",
+                    paths["android"] / "cmdline-tools" / "latest" / "bin" / "sdkmanager.bat",
+                    paths["android"] / "platform-tools" / "adb.exe",
+                ):
+                    file_path.parent.mkdir(parents=True, exist_ok=True)
+                    file_path.touch()
+                for name in ("platforms", "build-tools", "ndk"):
+                    (paths["android"] / name / "installed").mkdir(parents=True)
+
+                self.assertTrue(install_state.is_installation_complete(root))
 
     def test_environment_reset_restores_only_values_still_owned_by_installer(self):
         flutter_bin = r"C:\new\flutter\bin"
