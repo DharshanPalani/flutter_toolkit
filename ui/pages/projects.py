@@ -9,6 +9,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ui.theme import set_widget_stylesheet
+
 
 class ProjectPage(QWidget):
     back_clicked = Signal()
@@ -292,7 +294,7 @@ class ProjectPage(QWidget):
             else "#2563EB" if phase in ("reloading", "restarting")
             else "#62645D"
         )
-        self.status_label.setStyleSheet(f"color: {color};")
+        set_widget_stylesheet(self.status_label, f"color: {color};")
         self.status_label.setText(message)
         if phase == "stopping":
             self.run_button.setText("Stopping...")
@@ -370,20 +372,26 @@ class ProjectPage(QWidget):
         activity.setVisible(state == "active")
         if state == "complete":
             marker.setText("✓")
-            marker.setStyleSheet("color: #15803D; font-weight: 700;")
-            text.setStyleSheet("color: #15803D;")
+            set_widget_stylesheet(
+                marker,
+                "color: #15803D; font-weight: 700;",
+            )
+            set_widget_stylesheet(text, "color: #15803D;")
         elif state == "failed":
             marker.setText("!")
-            marker.setStyleSheet("color: #A33A32; font-weight: 700;")
-            text.setStyleSheet("color: #A33A32;")
+            set_widget_stylesheet(
+                marker,
+                "color: #A33A32; font-weight: 700;",
+            )
+            set_widget_stylesheet(text, "color: #A33A32;")
         elif state == "cancelled":
             marker.setText("–")
-            marker.setStyleSheet("color: #8A8983;")
-            text.setStyleSheet("color: #8A8983;")
+            set_widget_stylesheet(marker, "color: #8A8983;")
+            set_widget_stylesheet(text, "color: #8A8983;")
         else:
             marker.setText("●")
-            marker.setStyleSheet("color: #2563EB;")
-            text.setStyleSheet("color: #343434;")
+            set_widget_stylesheet(marker, "color: #2563EB;")
+            set_widget_stylesheet(text, "color: #343434;")
 
     def _clear_checklist(self):
         while self.checklist_layout.count():

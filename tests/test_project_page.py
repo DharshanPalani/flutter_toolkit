@@ -5,10 +5,12 @@ import unittest
 from unittest.mock import patch
 
 from PySide6.QtCore import Qt, QSize
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QLabel
 
 from ui.pages.project_hub import ProjectHubPage
 from ui.pages.projects import ProjectPage
+from ui.pages.settings import SettingsPage
+from ui.theme import DARK_THEME, LIGHT_THEME, apply_theme
 from ui.window import MainWindow
 
 
@@ -222,6 +224,74 @@ class TestProjectPage(unittest.TestCase):
                 )
             finally:
                 window.close()
+
+    def test_settings_can_select_and_persist_dark_theme(self):
+        page = SettingsPage()
+        selected_themes = []
+        page.theme_changed.connect(selected_themes.append)
+
+        page.appearance_tab_button.click()
+        self.assertEqual(page.content_stack.currentIndex(), 1)
+        self.assertTrue(page.appearance_tab_button.isChecked())
+        visible_labels = [label.text() for label in page.findChildren(QLabel)]
+        self.assertNotIn(
+            "Choose how Flutter Toolkit looks on this device.",
+            visible_labels,
+        )
+        self.assertNotIn(
+            "Select light or dark colors for the application.",
+            visible_labels,
+        )
+
+        with patch("ui.pages.settings.save_theme") as save_theme:
+            page.theme_selector.setCurrentIndex(
+                page.theme_selector.findData(LIGHT_THEME)
+            )
+            page.theme_selector.setCurrentIndex(
+                page.theme_selector.findData(DARK_THEME)
+            )
+
+        self.assertEqual(selected_themes[-1], DARK_THEME)
+        save_theme.assert_any_call(DARK_THEME)
+
+    def test_theme_change_updates_existing_and_dynamic_widget_styles(self):
+        with patch("ui.window.get_completed_installation", return_value=None):
+            window = MainWindow()
+        try:
+            apply_theme(self.app, DARK_THEME, window)
+            self.assertIn(
+                "background-color: #1F1F23;",
+                window.project_hub_page.styleSheet(),
+            )
+            self.assertIn(
+                "selection-background-color: #24364F;",
+                window.settings_page.theme_selector.styleSheet(),
+            )
+
+            window.settings_page.set_emulators(
+                ["test_emulator"],
+                r"D:\FlutterToolkit\android-avd",
+            )
+            self.assertIn(
+                "color: #A1A1AA;",
+                window.settings_page.status_label.styleSheet(),
+            )
+
+            apply_theme(self.app, LIGHT_THEME, window)
+            self.assertIn(
+                "background-color: #FFFFFF;",
+                window.project_hub_page.styleSheet(),
+            )
+            self.assertIn(
+                "color: #77756F;",
+                window.settings_page.status_label.styleSheet(),
+            )
+            self.assertIn(
+                "background-color: #FFFFFF;",
+                window.settings_page.theme_selector.styleSheet(),
+            )
+        finally:
+            window.close()
 
 
 if __name__ == "__main__":

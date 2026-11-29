@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
 )
 
 from app_config import get_logo_path
+from ui.theme import apply_theme, set_widget_stylesheet
 from ui.pages.welcome import WelcomePage
 from ui.pages.directory import DirectoryPage, _default_install_path
 from ui.pages.requirements import RequirementsPage
@@ -138,6 +139,7 @@ class MainWindow(QWidget):
         )
         self.project_hub_page.settings_clicked.connect(self.show_settings)
         self.settings_page.back_clicked.connect(self.show_project_hub)
+        self.settings_page.theme_changed.connect(self._apply_theme)
         self.settings_page.refresh_emulators_clicked.connect(
             self.refresh_emulators
         )
@@ -169,6 +171,11 @@ class MainWindow(QWidget):
         self.project_controller.run_state_changed.connect(
             self.project_page.set_running
         )
+
+    def _apply_theme(self, theme: str):
+        application = QApplication.instance()
+        if application:
+            apply_theme(application, theme)
 
     # Navigation
 
@@ -375,7 +382,7 @@ class MainWindow(QWidget):
         dialog.setObjectName("projectNameDialog")
         dialog.setWindowTitle("Create New Project")
         dialog.setFixedWidth(420)
-        dialog.setStyleSheet("""
+        set_widget_stylesheet(dialog, """
             QDialog#projectNameDialog {
                 background-color: #FFFFFF;
                 color: #242424;
@@ -633,7 +640,7 @@ class MainWindow(QWidget):
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
         )
         msg_box.setDefaultButton(QMessageBox.StandardButton.Yes)
-        msg_box.setStyleSheet("""
+        set_widget_stylesheet(msg_box, """
             QMessageBox {
                 background-color: #FFFFFF;
                 color: #171717;
@@ -663,7 +670,7 @@ class MainWindow(QWidget):
         """)
         no_btn = msg_box.button(QMessageBox.StandardButton.No)
         if no_btn is not None:
-            no_btn.setStyleSheet("""
+            set_widget_stylesheet(no_btn, """
                 QPushButton {
                     background-color: #F3F4F6;
                     color: #404040;

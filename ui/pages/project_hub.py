@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
 )
 
 from ui.components.branding import create_logo_label
+from ui.theme import set_widget_stylesheet
 
 
 class ProjectHubPage(QWidget):
@@ -201,7 +202,8 @@ class ProjectHubPage(QWidget):
 
     def set_status(self, message: str, success: bool = True):
         color = "#62645D" if success else "#A33A32"
-        self.status_label.setStyleSheet(
+        set_widget_stylesheet(
+            self.status_label,
             f"font-size: 12px; color: {color}; margin-top: 18px;"
         )
         self.status_label.setText(message)

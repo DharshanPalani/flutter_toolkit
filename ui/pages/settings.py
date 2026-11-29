@@ -2,21 +2,32 @@ from pathlib import Path
 
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
+    QComboBox,
     QFrame,
     QHBoxLayout,
     QLabel,
     QListWidget,
     QListWidgetItem,
     QPushButton,
+    QStackedWidget,
     QToolButton,
     QVBoxLayout,
     QWidget,
+)
+
+from ui.theme import (
+    DARK_THEME,
+    LIGHT_THEME,
+    load_theme,
+    save_theme,
+    set_widget_stylesheet,
 )
 
 
 class SettingsPage(QWidget):
     back_clicked = Signal()
     refresh_emulators_clicked = Signal()
+    theme_changed = Signal(str)
 
     def __init__(self):
         super().__init__()
@@ -67,14 +78,35 @@ class SettingsPage(QWidget):
         self.emulator_tab_button.setCheckable(True)
         self.emulator_tab_button.setChecked(True)
         self.emulator_tab_button.setFixedHeight(40)
+        self.emulator_tab_button.clicked.connect(
+            lambda: self._show_section(0)
+        )
         sidebar_layout.addWidget(self.emulator_tab_button)
+
+        appearance_label = QLabel("PREFERENCES")
+        appearance_label.setObjectName("settingsSectionLabel")
+        appearance_label.setStyleSheet(
+            "font-size: 10px; font-weight: 700; letter-spacing: 1px; "
+            "color: #77756F; padding: 4px 8px; margin-top: 12px;"
+        )
+        sidebar_layout.addWidget(appearance_label)
+
+        self.appearance_tab_button = QPushButton("Appearance")
+        self.appearance_tab_button.setObjectName("settingsNavButton")
+        self.appearance_tab_button.setCheckable(True)
+        self.appearance_tab_button.setFixedHeight(40)
+        self.appearance_tab_button.clicked.connect(
+            lambda: self._show_section(1)
+        )
+        sidebar_layout.addWidget(self.appearance_tab_button)
         sidebar_layout.addStretch()
 
         root.addWidget(sidebar)
 
-        content = QWidget()
-        content.setObjectName("settingsContent")
-        content_layout = QVBoxLayout(content)
+        self.content_stack = QStackedWidget()
+        self.emulators_content = QWidget()
+        self.emulators_content.setObjectName("settingsContent")
+        content_layout = QVBoxLayout(self.emulators_content)
         content_layout.setContentsMargins(28, 24, 28, 24)
         content_layout.setSpacing(0)
 
@@ -136,7 +168,104 @@ class SettingsPage(QWidget):
             "font-size: 12px; color: #77756F; margin-top: 10px;"
         )
         content_layout.addWidget(self.status_label)
-        root.addWidget(content, 1)
+        self.content_stack.addWidget(self.emulators_content)
+
+        self.appearance_content = QWidget()
+        self.appearance_content.setObjectName("appearanceContent")
+        appearance_layout = QVBoxLayout(self.appearance_content)
+        appearance_layout.setContentsMargins(34, 30, 34, 30)
+        appearance_layout.setSpacing(0)
+
+        appearance_title = QLabel("Appearance")
+        appearance_title.setStyleSheet(
+            "font-size: 20px; font-weight: 650; color: #242424; "
+            "padding: 3px 4px 6px 4px;"
+        )
+        appearance_layout.addWidget(appearance_title)
+        appearance_layout.addSpacing(10)
+        appearance_divider = QFrame()
+        appearance_divider.setFrameShape(QFrame.Shape.HLine)
+        appearance_divider.setStyleSheet("color: #E5E7EB;")
+        appearance_layout.addWidget(appearance_divider)
+        appearance_layout.addSpacing(20)
+
+        appearance_card = QWidget()
+        appearance_card.setObjectName("appearanceCard")
+        appearance_card.setStyleSheet("""
+            QWidget#appearanceCard {
+                background-color: #F8FAFC;
+                border: 1px solid #E5E7EB;
+                border-radius: 7px;
+            }
+            QWidget#appearanceCard QLabel {
+                background-color: transparent;
+            }
+        """)
+        card_layout = QHBoxLayout(appearance_card)
+        card_layout.setContentsMargins(20, 17, 20, 17)
+        card_layout.setSpacing(20)
+
+        theme_title = QLabel("Theme")
+        theme_title.setObjectName("themeTitle")
+        theme_title.setStyleSheet(
+            "font-size: 14px; font-weight: 600; color: #242424; "
+            "padding-left: 2px;"
+        )
+        card_layout.addWidget(theme_title, 1)
+
+        self.theme_selector = QComboBox()
+        self.theme_selector.setObjectName("themeSelector")
+        self.theme_selector.setFixedSize(148, 38)
+        self.theme_selector.addItem("Light", LIGHT_THEME)
+        self.theme_selector.addItem("Dark", DARK_THEME)
+        self.theme_selector.setStyleSheet("""
+            QComboBox#themeSelector {
+                background-color: #FFFFFF;
+                color: #242424;
+                border: 1px solid #D1D5DB;
+                border-radius: 6px;
+                padding: 0 30px 0 12px;
+                font-size: 12px;
+                font-weight: 600;
+            }
+            QComboBox#themeSelector:hover {
+                border-color: #9CA3AF;
+            }
+            QComboBox#themeSelector:focus {
+                border-color: #2563EB;
+            }
+            QComboBox#themeSelector::drop-down {
+                subcontrol-origin: padding;
+                subcontrol-position: top right;
+                width: 28px;
+                border-left: 1px solid #E5E7EB;
+            }
+            QComboBox#themeSelector QAbstractItemView {
+                background-color: #FFFFFF;
+                color: #242424;
+                border: 1px solid #D1D5DB;
+                selection-background-color: #EAF2FF;
+                outline: none;
+                padding: 4px;
+            }
+            QComboBox#themeSelector QAbstractItemView::item {
+                min-height: 28px;
+                padding: 6px 9px;
+                border-radius: 4px;
+            }
+        """)
+        selected_theme = load_theme()
+        self.theme_selector.setCurrentIndex(
+            self.theme_selector.findData(selected_theme)
+        )
+        self.theme_selector.currentIndexChanged.connect(
+            self._on_theme_selected
+        )
+        card_layout.addWidget(self.theme_selector)
+        appearance_layout.addWidget(appearance_card)
+        appearance_layout.addStretch()
+        self.content_stack.addWidget(self.appearance_content)
+        root.addWidget(self.content_stack, 1)
 
         self.setStyleSheet("""
             QWidget#settingsSidebar {
@@ -146,7 +275,7 @@ class SettingsPage(QWidget):
             QWidget#settingsSidebar QLabel {
                 background-color: transparent;
             }
-            QWidget#settingsContent {
+            QWidget#settingsContent, QWidget#appearanceContent {
                 background-color: #FFFFFF;
             }
             QPushButton#settingsNavButton {
@@ -189,6 +318,18 @@ class SettingsPage(QWidget):
             }
         """)
 
+    def _show_section(self, index: int):
+        self.content_stack.setCurrentIndex(index)
+        self.emulator_tab_button.setChecked(index == 0)
+        self.appearance_tab_button.setChecked(index == 1)
+
+    def _on_theme_selected(self, index: int):
+        theme = self.theme_selector.itemData(index)
+        if theme not in (LIGHT_THEME, DARK_THEME):
+            return
+        save_theme(theme)
+        self.theme_changed.emit(theme)
+
     def set_emulators(self, names: list[str], avd_home: str | Path):
         avd_home = Path(avd_home)
         self.avd_home_label.setText(f"AVD location: {avd_home}")
@@ -200,14 +341,16 @@ class SettingsPage(QWidget):
 
         count = len(names)
         if count:
-            self.status_label.setStyleSheet(
+            set_widget_stylesheet(
+                self.status_label,
                 "font-size: 12px; color: #77756F; margin-top: 10px;"
             )
             self.status_label.setText(
                 f"{count} emulator{'s' if count != 1 else ''} available"
             )
         else:
-            self.status_label.setStyleSheet(
+            set_widget_stylesheet(
+                self.status_label,
                 "font-size: 12px; color: #77756F; margin-top: 10px;"
             )
             self.status_label.setText("No emulators found in this location.")
@@ -215,7 +358,8 @@ class SettingsPage(QWidget):
     def set_error(self, message: str):
         self.emulator_list.clear()
         self.avd_home_label.clear()
-        self.status_label.setStyleSheet(
+        set_widget_stylesheet(
+            self.status_label,
             "font-size: 12px; color: #DC2626; margin-top: 10px;"
         )
         self.status_label.setText(message)

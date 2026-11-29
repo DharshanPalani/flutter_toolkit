@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Signal
 
 from ui.components.header import create_header, create_footer
+from ui.theme import set_widget_stylesheet
 
 
 class RequirementsPage(QWidget):
@@ -138,12 +139,14 @@ class RequirementsPage(QWidget):
 
             if passed:
                 status.setText("✓ Passed")
-                status.setStyleSheet(
+                set_widget_stylesheet(
+                    status,
                     "color: #16A34A; font-size: 11px;"
                 )
             else:
                 status.setText("✕ Failed")
-                status.setStyleSheet(
+                set_widget_stylesheet(
+                    status,
                     "color: #DC2626; font-size: 11px;"
                 )
 
@@ -155,7 +158,10 @@ class RequirementsPage(QWidget):
         for status in self.check_items.values():
             status.setText("Waiting")
             status.setToolTip("")
-            status.setStyleSheet("color: #A3A3A3; font-size: 11px;")
+            set_widget_stylesheet(
+                status,
+                "color: #A3A3A3; font-size: 11px;",
+            )
         self.set_notice("")
         self.check_button.setText("Run Checks")
         self.check_button.setEnabled(True)

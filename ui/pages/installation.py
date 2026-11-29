@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (
 )
 
 from ui.components.header import create_header, create_footer
+from ui.theme import set_widget_stylesheet
 
 
 class InstallationPage(QWidget):
@@ -119,7 +120,8 @@ class InstallationPage(QWidget):
 
     def set_status(self, message, success=True):
         color = "#16A34A" if success else "#DC2626"
-        self.status_label.setStyleSheet(
+        set_widget_stylesheet(
+            self.status_label,
             f"font-size: 12px; color: {color};"
         )
         self.status_label.setText(message)
@@ -149,7 +151,10 @@ class InstallationPage(QWidget):
             row.setContentsMargins(0, 0, 0, 0)
 
             name_label = QLabel(item["name"])
-            name_label.setStyleSheet("color: #404040; font-size: 11px;")
+            set_widget_stylesheet(
+                name_label,
+                "color: #404040; font-size: 11px;",
+            )
 
             if item.get("optional"):
                 badge_text = "— Optional"
@@ -163,7 +168,10 @@ class InstallationPage(QWidget):
 
             status_badge = QLabel(badge_text)
             status_badge.setAlignment(Qt.AlignmentFlag.AlignRight)
-            status_badge.setStyleSheet(f"color: {badge_color}; font-size: 11px;")
+            set_widget_stylesheet(
+                status_badge,
+                f"color: {badge_color}; font-size: 11px;",
+            )
             if item.get("message"):
                 status_badge.setToolTip(item["message"])
 
