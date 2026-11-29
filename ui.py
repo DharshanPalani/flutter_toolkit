@@ -6,12 +6,16 @@ from PySide6.QtWidgets import (
     QStackedWidget, QLineEdit, QFileDialog
 )
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QIcon
+from app_config import get_logo_path
+from ui.components.branding import create_logo_label
 
 
 app = QApplication(sys.argv)
 
 window = QWidget()
 window.setWindowTitle("Flutter Installer")
+window.setWindowIcon(QIcon(str(get_logo_path())))
 window.setFixedSize(480, 410)
 
 main_layout = QVBoxLayout(window)
@@ -28,11 +32,7 @@ main_layout.addWidget(pages)
 def create_header():
     header = QHBoxLayout()
 
-    logo = QLabel("◆")
-    logo.setStyleSheet("""
-        color: #2563EB;
-        font-size: 24px;
-    """)
+    logo = create_logo_label(24)
 
     app_name = QLabel("Flutter Installer")
     app_name.setStyleSheet("""

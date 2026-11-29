@@ -5,15 +5,19 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QPushButton,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
+
+from ui.components.branding import create_logo_label
 
 
 class ProjectHubPage(QWidget):
     create_project_clicked = Signal()
     choose_project_clicked = Signal()
     project_selected = Signal(dict)
+    settings_clicked = Signal()
 
     def __init__(self):
         super().__init__()
@@ -91,14 +95,10 @@ class ProjectHubPage(QWidget):
         sidebar_layout.setContentsMargins(18, 22, 14, 18)
         sidebar_layout.setSpacing(12)
 
-        brand = QLabel("Flutter Toolkit")
-        brand.setStyleSheet("font-size: 14px; font-weight: 700; color: #252525;")
-        sidebar_layout.addWidget(brand)
-
         projects_heading = QLabel("PROJECTS")
         projects_heading.setStyleSheet(
             "font-size: 10px; font-weight: 700; letter-spacing: 1px; "
-            "color: #77756F; margin-top: 20px;"
+            "color: #77756F; margin-top: 4px;"
         )
         sidebar_layout.addWidget(projects_heading)
 
@@ -107,12 +107,52 @@ class ProjectHubPage(QWidget):
         self.project_list.itemClicked.connect(self._open_item)
         sidebar_layout.addWidget(self.project_list, 1)
 
+        self.settings_button = QToolButton()
+        self.settings_button.setObjectName("settingsIconButton")
+        self.settings_button.setText("⚙")
+        self.settings_button.setToolTip("Settings")
+        self.settings_button.setAccessibleName("Settings")
+        self.settings_button.setFixedSize(40, 40)
+        self.settings_button.setStyleSheet("""
+            QToolButton#settingsIconButton {
+                background-color: #FFFFFF;
+                color: #404040;
+                border: 1px solid #BFDBFE;
+                border-radius: 6px;
+                font-family: "Segoe UI Symbol";
+                font-size: 20px;
+            }
+            QToolButton#settingsIconButton:hover {
+                background-color: #EFF6FF;
+                border-color: #60A5FA;
+            }
+            QToolButton#settingsIconButton:pressed {
+                background-color: #DBEAFE;
+            }
+        """)
+        self.settings_button.clicked.connect(self.settings_clicked.emit)
+        sidebar_layout.addWidget(
+            self.settings_button,
+            alignment=Qt.AlignmentFlag.AlignLeft,
+        )
+
         root.addWidget(sidebar)
 
         content = QWidget()
         content_layout = QVBoxLayout(content)
         content_layout.setContentsMargins(46, 34, 46, 34)
         content_layout.setSpacing(0)
+
+        brand_row = QHBoxLayout()
+        self.logo_label = create_logo_label(24)
+        self.brand_label = QLabel("Flutter Toolkit")
+        self.brand_label.setStyleSheet(
+            "font-size: 14px; font-weight: 700; color: #252525;"
+        )
+        brand_row.addWidget(self.logo_label)
+        brand_row.addWidget(self.brand_label)
+        brand_row.addStretch()
+        content_layout.addLayout(brand_row)
 
         title = QLabel("Your projects")
         title.setAlignment(Qt.AlignmentFlag.AlignHCenter)

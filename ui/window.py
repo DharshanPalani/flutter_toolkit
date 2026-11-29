@@ -1,15 +1,20 @@
+from pathlib import Path
+
 from PySide6.QtCore import QEvent, Qt
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QStackedWidget, QMessageBox, QDialog,
     QDialogButtonBox, QLabel, QFileDialog, QInputDialog, QLineEdit
 )
 
+from app_config import get_logo_path
 from ui.pages.welcome import WelcomePage
 from ui.pages.directory import DirectoryPage, _default_install_path
 from ui.pages.requirements import RequirementsPage
 from ui.pages.installation import InstallationPage
 from ui.pages.projects import ProjectPage
 from ui.pages.project_hub import ProjectHubPage
+from ui.pages.settings import SettingsPage
 from ui.project_controller import ProjectController
 
 from installer.stages import (
@@ -29,6 +34,7 @@ class MainWindow(QWidget):
         super().__init__()
 
         self.setWindowTitle("Flutter Toolkit")
+        self.setWindowIcon(QIcon(str(get_logo_path())))
         self.setWindowFlag(Qt.WindowType.WindowMaximizeButtonHint, False)
         self.setFixedSize(900, 560)
 
@@ -72,6 +78,7 @@ class MainWindow(QWidget):
         self.requirements_page = RequirementsPage()
         self.installation_page = InstallationPage()
         self.project_hub_page = ProjectHubPage()
+        self.settings_page = SettingsPage()
         self.project_page = ProjectPage()
 
         self.pages.addWidget(self.welcome_page)
@@ -79,6 +86,7 @@ class MainWindow(QWidget):
         self.pages.addWidget(self.requirements_page)
         self.pages.addWidget(self.installation_page)
         self.pages.addWidget(self.project_hub_page)
+        self.pages.addWidget(self.settings_page)
         self.pages.addWidget(self.project_page)
 
         layout.addWidget(self.pages)
@@ -115,6 +123,11 @@ class MainWindow(QWidget):
         )
         self.project_hub_page.project_selected.connect(
             self.open_saved_project
+        )
+        self.project_hub_page.settings_clicked.connect(self.show_settings)
+        self.settings_page.back_clicked.connect(self.show_project_hub)
+        self.settings_page.refresh_emulators_clicked.connect(
+            self.refresh_emulators
         )
         self.project_page.back_clicked.connect(
             self.show_project_hub
@@ -179,6 +192,31 @@ class MainWindow(QWidget):
 
     def show_project_hub(self):
         self.pages.setCurrentWidget(self.project_hub_page)
+
+    def show_settings(self):
+        self.refresh_emulators()
+        self.pages.setCurrentWidget(self.settings_page)
+
+    def refresh_emulators(self):
+        if not self.installed_environment:
+            self.settings_page.set_error(
+                "Install Flutter Toolkit before managing emulators."
+            )
+            return
+
+        paths = self.installed_environment["paths"]
+        avd_home = Path(
+            paths.get(
+                "avd_home",
+                Path(self.installed_environment["root_path"]) / "android-avd",
+            )
+        )
+        try:
+            avds = emulator.find_existing_avds(avd_home)
+        except OSError as error:
+            self.settings_page.set_error(f"Could not list emulators: {error}")
+            return
+        self.settings_page.set_emulators(avds, avd_home)
 
     def _show_project_manager(self):
         self.project_controller.set_installation(self.installed_environment)

@@ -1,15 +1,13 @@
 from PySide6.QtWidgets import QHBoxLayout, QLabel
 
+from ui.components.branding import create_logo_label
+
 
 def create_header():
     header = QHBoxLayout()
     header.setSpacing(9)
 
-    logo = QLabel("◆")
-    logo.setStyleSheet("""
-        color: #2563EB;
-        font-size: 24px;
-    """)
+    logo = create_logo_label(24)
 
     name = QLabel("Flutter Toolkit")
     name.setStyleSheet("""

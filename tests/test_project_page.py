@@ -161,6 +161,68 @@ class TestProjectPage(unittest.TestCase):
             finally:
                 window.close()
 
+    def test_settings_lists_available_emulators_and_returns_to_projects(self):
+        installation = {
+            "root_path": r"D:\FlutterToolkit",
+            "paths": {"avd_home": r"D:\FlutterToolkit\android-avd"},
+        }
+        with patch(
+            "ui.window.get_completed_installation",
+            return_value=installation,
+        ), patch("ui.window.project_state.get_projects", return_value=[]), patch(
+            "ui.window.emulator.find_existing_avds",
+            return_value=["flutter_emulator", "Pixel_API_35"],
+        ) as find_avds:
+            window = MainWindow()
+            try:
+                self.assertEqual(
+                    window.project_hub_page.settings_button.text(),
+                    "⚙",
+                )
+                self.assertEqual(
+                    window.project_hub_page.settings_button.toolTip(),
+                    "Settings",
+                )
+                self.assertEqual(
+                    window.project_hub_page.brand_label.text(),
+                    "Flutter Toolkit",
+                )
+                self.assertFalse(window.project_hub_page.logo_label.pixmap().isNull())
+                self.assertFalse(window.windowIcon().isNull())
+                window.project_hub_page.settings_button.click()
+
+                self.assertIs(window.pages.currentWidget(), window.settings_page)
+                self.assertEqual(window.settings_page.back_button.text(), "‹")
+                self.assertEqual(
+                    window.settings_page.back_button.toolTip(),
+                    "Back to Projects",
+                )
+                self.assertEqual(
+                    window.settings_page.emulator_tab_button.text(),
+                    "Emulators",
+                )
+                self.assertTrue(
+                    window.settings_page.emulator_tab_button.isChecked()
+                )
+                self.assertEqual(window.settings_page.emulator_list.count(), 2)
+                self.assertEqual(
+                    window.settings_page.emulator_list.item(0).text(),
+                    "flutter_emulator",
+                )
+                self.assertEqual(
+                    window.settings_page.emulator_list.item(1).toolTip(),
+                    r"D:\FlutterToolkit\android-avd\Pixel_API_35.avd",
+                )
+                find_avds.assert_called_once()
+
+                window.settings_page.back_button.click()
+                self.assertIs(
+                    window.pages.currentWidget(),
+                    window.project_hub_page,
+                )
+            finally:
+                window.close()
+
 
 if __name__ == "__main__":
     unittest.main()
