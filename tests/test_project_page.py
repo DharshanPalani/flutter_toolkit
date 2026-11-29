@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from PySide6.QtCore import Qt, QSize
 from PySide6.QtWidgets import QApplication
 
 from ui.pages.project_hub import ProjectHubPage
@@ -133,6 +134,30 @@ class TestProjectPage(unittest.TestCase):
                 self.assertIs(window.pages.currentWidget(), window.project_hub_page)
                 self.assertEqual(window.project_hub_page.project_list.count(), 1)
                 self.assertIsNone(window.project_controller.project)
+            finally:
+                window.close()
+
+    def test_main_window_cannot_be_resized_maximized_or_fullscreened(self):
+        with patch("ui.window.get_completed_installation", return_value=None):
+            window = MainWindow()
+            try:
+                window.show()
+                self.app.processEvents()
+
+                self.assertEqual(window.minimumSize(), QSize(900, 560))
+                self.assertEqual(window.maximumSize(), QSize(900, 560))
+                self.assertFalse(
+                    window.windowFlags() & Qt.WindowType.WindowMaximizeButtonHint
+                )
+
+                window.resize(1100, 700)
+                self.assertEqual(window.size(), QSize(900, 560))
+
+                window.showFullScreen()
+                self.app.processEvents()
+                self.assertFalse(window.isFullScreen())
+                self.assertFalse(window.isMaximized())
+                self.assertEqual(window.size(), QSize(900, 560))
             finally:
                 window.close()
 

@@ -1,3 +1,4 @@
+from PySide6.QtCore import QEvent, Qt
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QStackedWidget, QMessageBox, QDialog,
     QDialogButtonBox, QLabel, QFileDialog, QInputDialog, QLineEdit
@@ -28,9 +29,8 @@ class MainWindow(QWidget):
         super().__init__()
 
         self.setWindowTitle("Flutter Toolkit")
-        self.resize(900, 560)
-        self.setMinimumSize(900, 560)
-        self.isFullScreen = False;
+        self.setWindowFlag(Qt.WindowType.WindowMaximizeButtonHint, False)
+        self.setFixedSize(900, 560)
 
         self.installation_path = _default_install_path()
         self.installed_environment = None
@@ -54,6 +54,12 @@ class MainWindow(QWidget):
                 "Could Not Read Installation State",
                 f"The saved installation state could not be read: {error}",
             )
+
+    def changeEvent(self, event):
+        if event.type() == QEvent.Type.WindowStateChange:
+            if self.isFullScreen() or self.isMaximized():
+                self.showNormal()
+        super().changeEvent(event)
 
     def setup_ui(self):
         layout = QVBoxLayout(self)
