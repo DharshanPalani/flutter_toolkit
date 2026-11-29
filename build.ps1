@@ -62,6 +62,7 @@ $logoData = "$logoPath;$logoDestination"
 $distDirectory = Join-Path $projectRoot "dist"
 $workDirectory = Join-Path $projectRoot "build\pyinstaller"
 $specDirectory = Join-Path $projectRoot "build"
+$iconPath = Join-Path $specDirectory "FlutterToolkit.ico"
 $innoScript = Join-Path $projectRoot "installer\windows\FlutterToolkit.iss"
 
 if (-not (Test-Path $buildPython)) {
@@ -76,12 +77,18 @@ if ($LASTEXITCODE -ne 0) {
     throw "Could not install the build dependencies."
 }
 
+& $buildPython (Join-Path $projectRoot "build_icon.py") $iconPath
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path $iconPath -PathType Leaf)) {
+    throw "Could not create the Flutter Toolkit application icon."
+}
+
 & $buildPython -m PyInstaller `
     --noconfirm `
     --clean `
     --windowed `
     --onefile `
     --name FlutterToolkit `
+    --icon $iconPath `
     --add-data $configData `
     --add-data $logoData `
     --distpath $distDirectory `
@@ -97,7 +104,7 @@ if (-not (Test-Path $outputPath)) {
     throw "The build finished without producing $outputPath."
 }
 
-& $isccPath "/DAppVersion=$appVersion" $innoScript
+& $isccPath "/DAppVersion=$appVersion" "/DAppIconPath=$iconPath" $innoScript
 if ($LASTEXITCODE -ne 0) {
     throw "Inno Setup failed to create the installer."
 }

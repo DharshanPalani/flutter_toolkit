@@ -4,6 +4,9 @@
 
 #define AppName "Flutter Toolkit"
 #define AppExeName "FlutterToolkit.exe"
+#ifndef AppIconPath
+  #define AppIconPath "..\..\build\FlutterToolkit.ico"
+#endif
 
 [Setup]
 AppId={{96EF6BD8-1BF4-4B10-92A8-9D8A4116A029}
@@ -20,6 +23,7 @@ OutputBaseFilename=FlutterToolkit-Setup-{#AppVersion}
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+SetupIconFile={#AppIconPath}
 CloseApplications=yes
 UninstallDisplayIcon={app}\{#AppExeName}
 
