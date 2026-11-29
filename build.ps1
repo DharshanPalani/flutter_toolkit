@@ -86,7 +86,6 @@ if ($LASTEXITCODE -ne 0 -or -not (Test-Path $iconPath -PathType Leaf)) {
     --noconfirm `
     --clean `
     --windowed `
-    --onefile `
     --name FlutterToolkit `
     --icon $iconPath `
     --add-data $configData `
@@ -99,7 +98,7 @@ if ($LASTEXITCODE -ne 0) {
     throw "PyInstaller failed to build Flutter Toolkit."
 }
 
-$outputPath = Join-Path $projectRoot "dist\FlutterToolkit.exe"
+$outputPath = Join-Path $projectRoot "dist\FlutterToolkit\FlutterToolkit.exe"
 if (-not (Test-Path $outputPath)) {
     throw "The build finished without producing $outputPath."
 }
