@@ -28,7 +28,7 @@ class DirectoryPage(QWidget):
         super().__init__()
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setContentsMargins(32, 24, 32, 22)
         layout.setSpacing(9)
 
         layout.addLayout(create_header())
@@ -52,18 +52,7 @@ class DirectoryPage(QWidget):
             color: #171717;
         """)
 
-        description = QLabel(
-            "Choose a location for your Flutter SDK. "
-            "We'll keep everything organized in this directory."
-        )
-        description.setWordWrap(True)
-        description.setStyleSheet("""
-            color: #737373;
-            font-size: 12px;
-        """)
-
         layout.addWidget(title)
-        layout.addWidget(description)
 
         layout.addSpacing(12)
 

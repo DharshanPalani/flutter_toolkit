@@ -2,7 +2,7 @@
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QLabel, QPushButton
 )
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 
 from ui.components.header import create_header, create_footer
 
@@ -15,7 +15,7 @@ class WelcomePage(QWidget):
         super().__init__()
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setContentsMargins(32, 24, 32, 22)
         layout.setSpacing(14)
 
         layout.addLayout(create_header())
@@ -43,7 +43,7 @@ class WelcomePage(QWidget):
         layout.addStretch()
 
         self.install_button = QPushButton("Install Flutter")
-        self.install_button.setFixedHeight(44)
+        self.install_button.setFixedSize(220, 44)
 
         self.install_button.clicked.connect(
             self.install_clicked.emit
@@ -56,7 +56,10 @@ class WelcomePage(QWidget):
         )
         self.ready_label.hide()
 
-        layout.addWidget(self.install_button)
+        layout.addWidget(
+            self.install_button,
+            alignment=Qt.AlignmentFlag.AlignHCenter,
+        )
         layout.addWidget(self.ready_label)
         layout.addSpacing(8)
         layout.addWidget(create_footer())

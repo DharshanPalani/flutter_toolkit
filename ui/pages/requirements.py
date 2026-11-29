@@ -18,7 +18,7 @@ class RequirementsPage(QWidget):
         super().__init__()
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setContentsMargins(32, 24, 32, 22)
         layout.setSpacing(10)
 
         layout.addLayout(create_header())

@@ -124,26 +124,19 @@ class SettingsPage(QWidget):
         heading.addWidget(self.refresh_button)
         content_layout.addLayout(heading)
 
-        description = QLabel(
-            "Android Virtual Devices available to Flutter Toolkit."
-        )
-        description.setStyleSheet(
-            "font-size: 12px; color: #77756F; margin: 8px 0 18px 0;"
-        )
-        content_layout.addWidget(description)
-
         divider = QFrame()
         divider.setFrameShape(QFrame.Shape.HLine)
         divider.setStyleSheet("color: #E5E7EB;")
         content_layout.addWidget(divider)
         content_layout.addSpacing(14)
 
-        self.avd_home_label = QLabel("")
-        self.avd_home_label.setWordWrap(True)
-        self.avd_home_label.setStyleSheet(
-            "font-size: 11px; color: #77756F; margin-bottom: 8px;"
-        )
-        content_layout.addWidget(self.avd_home_label)
+        # Temporarily hide the AVD location from the settings UI.
+        # self.avd_home_label = QLabel("")
+        # self.avd_home_label.setWordWrap(True)
+        # self.avd_home_label.setStyleSheet(
+        #     "font-size: 11px; color: #77756F; margin-bottom: 8px;"
+        # )
+        # content_layout.addWidget(self.avd_home_label)
 
         self.emulator_list = QListWidget()
         self.emulator_list.setStyleSheet("""
@@ -278,6 +271,10 @@ class SettingsPage(QWidget):
             QWidget#settingsContent, QWidget#appearanceContent {
                 background-color: #FFFFFF;
             }
+            QWidget#settingsContent QLabel,
+            QWidget#appearanceContent QLabel {
+                background-color: transparent;
+            }
             QPushButton#settingsNavButton {
                 background-color: transparent;
                 color: #404040;
@@ -332,7 +329,8 @@ class SettingsPage(QWidget):
 
     def set_emulators(self, names: list[str], avd_home: str | Path):
         avd_home = Path(avd_home)
-        self.avd_home_label.setText(f"AVD location: {avd_home}")
+        # Temporarily keep the AVD location hidden from the settings UI.
+        # self.avd_home_label.setText(f"AVD location: {avd_home}")
         self.emulator_list.clear()
         for name in names:
             item = QListWidgetItem(name)
@@ -357,7 +355,6 @@ class SettingsPage(QWidget):
 
     def set_error(self, message: str):
         self.emulator_list.clear()
-        self.avd_home_label.clear()
         set_widget_stylesheet(
             self.status_label,
             "font-size: 12px; color: #DC2626; margin-top: 10px;"

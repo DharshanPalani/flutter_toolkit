@@ -7,9 +7,13 @@ from unittest.mock import patch
 from PySide6.QtCore import Qt, QSize
 from PySide6.QtWidgets import QApplication, QLabel
 
+from ui.pages.directory import DirectoryPage
+from ui.pages.installation import InstallationPage
 from ui.pages.project_hub import ProjectHubPage
 from ui.pages.projects import ProjectPage
+from ui.pages.requirements import RequirementsPage
 from ui.pages.settings import SettingsPage
+from ui.pages.welcome import WelcomePage
 from ui.theme import DARK_THEME, LIGHT_THEME, apply_theme
 from ui.window import MainWindow
 
@@ -163,6 +167,63 @@ class TestProjectPage(unittest.TestCase):
             finally:
                 window.close()
 
+    def test_welcome_install_button_is_centered_and_content_has_insets(self):
+        page = WelcomePage()
+        try:
+            page.resize(900, 560)
+            page.show()
+            self.app.processEvents()
+
+            margins = page.layout().contentsMargins()
+            self.assertEqual(
+                (margins.left(), margins.top(), margins.right(), margins.bottom()),
+                (32, 24, 32, 22),
+            )
+            self.assertEqual(page.install_button.size(), QSize(220, 44))
+            self.assertAlmostEqual(
+                page.install_button.geometry().center().x(),
+                page.rect().center().x(),
+                delta=1,
+            )
+        finally:
+            page.close()
+
+    def test_directory_step_has_insets_without_sdk_explainer(self):
+        page = DirectoryPage()
+        try:
+            margins = page.layout().contentsMargins()
+            self.assertEqual(
+                (margins.left(), margins.top(), margins.right(), margins.bottom()),
+                (32, 24, 32, 22),
+            )
+            labels = [label.text() for label in page.findChildren(QLabel)]
+            self.assertIn("Where should Flutter live?", labels)
+            self.assertNotIn(
+                "Choose a location for your Flutter SDK. "
+                "We'll keep everything organized in this directory.",
+                labels,
+            )
+        finally:
+            page.close()
+
+    def test_system_check_and_installation_steps_have_consistent_insets(self):
+        for page_type in (RequirementsPage, InstallationPage):
+            with self.subTest(page=page_type.__name__):
+                page = page_type()
+                try:
+                    margins = page.layout().contentsMargins()
+                    self.assertEqual(
+                        (
+                            margins.left(),
+                            margins.top(),
+                            margins.right(),
+                            margins.bottom(),
+                        ),
+                        (32, 24, 32, 22),
+                    )
+                finally:
+                    page.close()
+
     def test_settings_lists_available_emulators_and_returns_to_projects(self):
         installation = {
             "root_path": r"D:\FlutterToolkit",
@@ -242,6 +303,12 @@ class TestProjectPage(unittest.TestCase):
             "Select light or dark colors for the application.",
             visible_labels,
         )
+        self.assertNotIn(
+            "Android Virtual Devices available to Flutter Toolkit.",
+            visible_labels,
+        )
+        self.assertIn("QWidget#settingsContent QLabel", page.styleSheet())
+        self.assertIn("QWidget#appearanceContent QLabel", page.styleSheet())
 
         with patch("ui.pages.settings.save_theme") as save_theme:
             page.theme_selector.setCurrentIndex(
@@ -271,6 +338,13 @@ class TestProjectPage(unittest.TestCase):
             window.settings_page.set_emulators(
                 ["test_emulator"],
                 r"D:\FlutterToolkit\android-avd",
+            )
+            visible_labels = [
+                label.text()
+                for label in window.settings_page.findChildren(QLabel)
+            ]
+            self.assertFalse(
+                any(text.startswith("AVD location:") for text in visible_labels)
             )
             self.assertIn(
                 "color: #A1A1AA;",
