@@ -1,10 +1,13 @@
+import subprocess
+import sys
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, Qt
+from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QStackedWidget, QMessageBox, QDialog,
-    QDialogButtonBox, QLabel, QFileDialog, QInputDialog, QLineEdit
+    QApplication, QWidget, QVBoxLayout, QStackedWidget, QMessageBox,
+    QDialog, QDialogButtonBox, QLabel, QFileDialog, QInputDialog,
+    QLineEdit, QProgressDialog
 )
 
 from app_config import get_logo_path
@@ -16,6 +19,7 @@ from ui.pages.projects import ProjectPage
 from ui.pages.project_hub import ProjectHubPage
 from ui.pages.settings import SettingsPage
 from ui.project_controller import ProjectController
+from ui.update_workers import InstallerDownloadWorker, UpdateCheckWorker
 
 from installer.stages import (
     system_check, prepare, android_tools, android_sdk,
@@ -43,6 +47,12 @@ class MainWindow(QWidget):
         self.system_check_data = {}
         self.recreate_on_migration_failure = False
         self.worker = None
+        self._update_check_worker = None
+        self._installer_download_worker = None
+        self._update_progress = None
+        self._pending_update_installer = None
+        self._update_download_error = None
+        self._update_download_cancelled = False
         self.project_controller = ProjectController(self)
 
         self.setup_ui()
@@ -60,6 +70,8 @@ class MainWindow(QWidget):
                 "Could Not Read Installation State",
                 f"The saved installation state could not be read: {error}",
             )
+        if getattr(sys, "frozen", False):
+            QTimer.singleShot(1500, self.check_for_updates)
 
     def changeEvent(self, event):
         if event.type() == QEvent.Type.WindowStateChange:
@@ -217,6 +229,131 @@ class MainWindow(QWidget):
             self.settings_page.set_error(f"Could not list emulators: {error}")
             return
         self.settings_page.set_emulators(avds, avd_home)
+
+    def check_for_updates(self):
+        if (
+            self._update_check_worker
+            and self._update_check_worker.isRunning()
+        ):
+            return
+
+        worker = UpdateCheckWorker(self)
+        worker.update_found.connect(self._prompt_to_update)
+        worker.failed.connect(self._update_check_failed)
+        worker.finished.connect(self._finish_update_check)
+        self._update_check_worker = worker
+        worker.start()
+
+    def _prompt_to_update(self, update):
+        answer = QMessageBox.question(
+            self,
+            "Update Available",
+            (
+                f"Flutter Toolkit {update.version} is available. "
+                "Would you like to download and install it now?"
+            ),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes,
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            self._download_update(update)
+
+    def _update_check_failed(self, message):
+        QMessageBox.warning(
+            self,
+            "Could Not Check for Updates",
+            f"The update check failed. You can continue using Flutter Toolkit.\n\n{message}",
+        )
+
+    def _finish_update_check(self):
+        worker = self.sender()
+        if worker is self._update_check_worker:
+            self._update_check_worker = None
+        if worker:
+            worker.deleteLater()
+
+    def _download_update(self, update):
+        self._pending_update_installer = None
+        self._update_download_error = None
+        self._update_download_cancelled = False
+
+        progress = QProgressDialog(
+            f"Downloading Flutter Toolkit {update.version}...",
+            "Cancel",
+            0,
+            100,
+            self,
+        )
+        progress.setWindowTitle("Updating Flutter Toolkit")
+        progress.setWindowModality(Qt.WindowModality.WindowModal)
+        progress.setMinimumDuration(0)
+        progress.setAutoClose(False)
+        progress.setAutoReset(False)
+
+        worker = InstallerDownloadWorker(update, self)
+        worker.progress_changed.connect(progress.setValue)
+        worker.downloaded.connect(self._update_downloaded)
+        worker.failed.connect(self._update_download_failed)
+        worker.cancelled.connect(self._update_download_cancelled_signal)
+        worker.finished.connect(self._finish_update_download)
+        progress.canceled.connect(worker.requestInterruption)
+
+        self._update_progress = progress
+        self._installer_download_worker = worker
+        progress.show()
+        worker.start()
+
+    def _update_downloaded(self, installer_path):
+        self._pending_update_installer = installer_path
+
+    def _update_download_failed(self, message):
+        self._update_download_error = message
+
+    def _update_download_cancelled_signal(self):
+        self._update_download_cancelled = True
+
+    def _finish_update_download(self):
+        if self._update_progress:
+            self._update_progress.close()
+            self._update_progress.deleteLater()
+            self._update_progress = None
+
+        worker = self.sender()
+        if worker is self._installer_download_worker:
+            self._installer_download_worker = None
+        if worker:
+            worker.deleteLater()
+
+        if self._update_download_cancelled:
+            return
+        if self._update_download_error:
+            QMessageBox.warning(
+                self,
+                "Update Download Failed",
+                self._update_download_error,
+            )
+            return
+        if not self._pending_update_installer:
+            QMessageBox.warning(
+                self,
+                "Update Download Failed",
+                "The installer download completed without a file.",
+            )
+            return
+
+        try:
+            subprocess.Popen([self._pending_update_installer], close_fds=True)
+        except OSError as error:
+            QMessageBox.warning(
+                self,
+                "Could Not Start Installer",
+                f"The downloaded installer could not be started: {error}",
+            )
+            return
+
+        application = QApplication.instance()
+        if application:
+            application.quit()
 
     def _show_project_manager(self):
         self.project_controller.set_installation(self.installed_environment)

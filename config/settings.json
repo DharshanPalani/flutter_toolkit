@@ -1,5 +1,9 @@
 {
+  "version": "1.0.0",
   "branding": {
     "logo_path": "assets/flutter_logo.png"
+  },
+  "updates": {
+    "github_repository": "DharshanPalani/flutter_toolkit"
   }
 }

@@ -8,7 +8,7 @@ class TestAppConfig(unittest.TestCase):
         logo_path = get_logo_path()
 
         self.assertTrue(logo_path.is_file())
-        self.assertEqual(logo_path.name, "flutter_logo.jpg")
+        self.assertEqual(logo_path.name, "flutter_logo.png")
 
 
 if __name__ == "__main__":
