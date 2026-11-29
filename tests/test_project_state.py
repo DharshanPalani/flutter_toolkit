@@ -21,6 +21,7 @@ class TestProjectState(unittest.TestCase):
 
                 self.assertEqual(saved["name"], "sample_app")
                 self.assertEqual(project_state.get_active_project(), saved)
+                self.assertEqual(project_state.get_projects(), [saved])
 
                 state = json.loads(project_state.get_project_state_path().read_text(encoding="utf-8"))
                 self.assertEqual(state["active_project"], os.path.normcase(os.path.abspath(project_path)))

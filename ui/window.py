@@ -1,6 +1,6 @@
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QStackedWidget, QMessageBox,
-    QFileDialog, QInputDialog, QLineEdit
+    QWidget, QVBoxLayout, QStackedWidget, QMessageBox, QDialog,
+    QDialogButtonBox, QLabel, QFileDialog, QInputDialog, QLineEdit
 )
 
 from ui.pages.welcome import WelcomePage
@@ -8,6 +8,7 @@ from ui.pages.directory import DirectoryPage, _default_install_path
 from ui.pages.requirements import RequirementsPage
 from ui.pages.installation import InstallationPage
 from ui.pages.projects import ProjectPage
+from ui.pages.project_hub import ProjectHubPage
 from ui.project_controller import ProjectController
 
 from installer.stages import (
@@ -27,7 +28,9 @@ class MainWindow(QWidget):
         super().__init__()
 
         self.setWindowTitle("Flutter Toolkit")
-        self.setFixedSize(480, 410)
+        self.resize(900, 560)
+        self.setMinimumSize(900, 560)
+        self.isFullScreen = False;
 
         self.installation_path = _default_install_path()
         self.installed_environment = None
@@ -54,7 +57,7 @@ class MainWindow(QWidget):
 
     def setup_ui(self):
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(30, 26, 30, 24)
+        layout.setContentsMargins(0, 0, 0, 0)
 
         self.pages = QStackedWidget()
 
@@ -62,12 +65,14 @@ class MainWindow(QWidget):
         self.directory_page = DirectoryPage()
         self.requirements_page = RequirementsPage()
         self.installation_page = InstallationPage()
+        self.project_hub_page = ProjectHubPage()
         self.project_page = ProjectPage()
 
         self.pages.addWidget(self.welcome_page)
         self.pages.addWidget(self.directory_page)
         self.pages.addWidget(self.requirements_page)
         self.pages.addWidget(self.installation_page)
+        self.pages.addWidget(self.project_hub_page)
         self.pages.addWidget(self.project_page)
 
         layout.addWidget(self.pages)
@@ -96,11 +101,17 @@ class MainWindow(QWidget):
         self.installation_page.start_button.clicked.connect(
             self.start_installation
         )
-        self.project_page.create_project_clicked.connect(
+        self.project_hub_page.create_project_clicked.connect(
             self.create_project
         )
-        self.project_page.choose_project_clicked.connect(
+        self.project_hub_page.choose_project_clicked.connect(
             self.choose_project
+        )
+        self.project_hub_page.project_selected.connect(
+            self.open_saved_project
+        )
+        self.project_page.back_clicked.connect(
+            self.show_project_hub
         )
         self.project_page.open_project_clicked.connect(
             self.open_project
@@ -111,8 +122,12 @@ class MainWindow(QWidget):
         self.project_page.reload_project_clicked.connect(
             self.project_controller.reload_project
         )
-        self.project_controller.status_changed.connect(
-            self.project_page.set_status
+        self.project_page.restart_project_clicked.connect(
+            self.project_controller.restart_project
+        )
+        self.project_controller.status_changed.connect(self._set_project_status)
+        self.project_controller.run_status_changed.connect(
+            self.project_page.set_execution_status
         )
         self.project_controller.output_received.connect(
             self.project_page.append_output
@@ -156,19 +171,119 @@ class MainWindow(QWidget):
     def show_installation(self):
         self.pages.setCurrentWidget(self.installation_page)
 
+    def show_project_hub(self):
+        self.pages.setCurrentWidget(self.project_hub_page)
+
     def _show_project_manager(self):
         self.project_controller.set_installation(self.installed_environment)
         try:
-            project = project_state.get_active_project()
+            projects = project_state.get_projects()
         except (OSError, ValueError) as error:
-            self.project_page.set_status(
+            self.project_hub_page.set_status(
                 f"Could not read saved project data: {error}",
                 success=False,
             )
-            project = None
-        self.project_controller.set_project(project)
-        self.project_page.set_project(project)
-        self.pages.setCurrentWidget(self.project_page)
+            projects = []
+        self.project_controller.set_project(None)
+        self.project_page.set_project(None)
+        self.project_hub_page.set_projects(projects)
+        self.pages.setCurrentWidget(self.project_hub_page)
+
+    def _prompt_project_name(self) -> str | None:
+        dialog = QDialog(self)
+        dialog.setObjectName("projectNameDialog")
+        dialog.setWindowTitle("Create New Project")
+        dialog.setFixedWidth(420)
+        dialog.setStyleSheet("""
+            QDialog#projectNameDialog {
+                background-color: #FFFFFF;
+                color: #242424;
+            }
+            QLabel#projectNameTitle {
+                color: #242424;
+                font-size: 16px;
+                font-weight: 600;
+            }
+            QLabel#projectNameHint {
+                color: #77756F;
+                font-size: 12px;
+            }
+            QLineEdit#projectNameInput {
+                background-color: #F8FAFC;
+                color: #242424;
+                border: 1px solid #D4D4D4;
+                border-radius: 6px;
+                padding: 9px 11px;
+                font-size: 13px;
+                selection-background-color: #2563EB;
+            }
+            QLineEdit#projectNameInput:focus {
+                border-color: #2563EB;
+            }
+            QPushButton {
+                min-width: 76px;
+                min-height: 34px;
+                padding: 0 14px;
+                border: 1px solid #D4D4D4;
+                border-radius: 6px;
+                background-color: #FFFFFF;
+                color: #404040;
+                font-size: 12px;
+                font-weight: 600;
+            }
+            QPushButton:hover {
+                background-color: #F3F4F6;
+            }
+            QPushButton#projectNameCreateButton {
+                background-color: #2563EB;
+                border-color: #2563EB;
+                color: #FFFFFF;
+            }
+            QPushButton#projectNameCreateButton:hover {
+                background-color: #1D4ED8;
+                border-color: #1D4ED8;
+            }
+        """)
+
+        layout = QVBoxLayout(dialog)
+        layout.setContentsMargins(22, 20, 22, 18)
+        layout.setSpacing(10)
+
+        title = QLabel("Create a project")
+        title.setObjectName("projectNameTitle")
+        layout.addWidget(title)
+
+        hint = QLabel(
+            "Start with a lowercase letter; use lowercase letters, "
+            "numbers, and underscores."
+        )
+        hint.setObjectName("projectNameHint")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+
+        name_input = QLineEdit("my_flutter_app")
+        name_input.setObjectName("projectNameInput")
+        name_input.selectAll()
+        layout.addWidget(name_input)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Cancel
+            | QDialogButtonBox.StandardButton.Ok
+        )
+        cancel_button = buttons.button(QDialogButtonBox.StandardButton.Cancel)
+        cancel_button.setObjectName("projectNameCancelButton")
+        create_button = buttons.button(QDialogButtonBox.StandardButton.Ok)
+        create_button.setObjectName("projectNameCreateButton")
+        create_button.setText("Create")
+        create_button.setDefault(True)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        name_input.setFocus()
+
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return None
+        return name_input.text().strip()
 
     def create_project(self):
         parent_path = QFileDialog.getExistingDirectory(
@@ -178,17 +293,11 @@ class MainWindow(QWidget):
         if not parent_path:
             return
 
-        project_name, accepted = QInputDialog.getText(
-            self,
-            "Create Flutter Project",
-            "Project name:",
-            QLineEdit.EchoMode.Normal,
-            "my_flutter_app",
-        )
-        if not accepted:
+        project_name = self._prompt_project_name()
+        if project_name is None:
             return
 
-        self.project_page.clear_output()
+        self.project_hub_page.set_status("Creating your Flutter project...")
         try:
             self.project_controller.create_project(
                 parent_path,
@@ -196,13 +305,13 @@ class MainWindow(QWidget):
                 project_manager.SUPPORTED_FLUTTER_PLATFORMS,
             )
         except (OSError, RuntimeError, ValueError) as error:
-            self.project_page.set_status(str(error), success=False)
+            self.project_hub_page.set_status(str(error), success=False)
 
     def on_project_created(self, path: str, platforms: tuple[str, ...]):
         try:
             project = project_state.save_project(path, list(platforms))
         except (OSError, ValueError) as error:
-            self.project_page.set_status(
+            self.project_hub_page.set_status(
                 f"Project created, but its path could not be saved: {error}",
                 success=False,
             )
@@ -222,7 +331,18 @@ class MainWindow(QWidget):
                 project_manager.detect_project_platforms(project_path),
             )
         except (OSError, ValueError) as error:
-            self.project_page.set_status(str(error), success=False)
+            self.project_hub_page.set_status(str(error), success=False)
+            return
+        self._select_project(project)
+
+    def open_saved_project(self, project: dict):
+        try:
+            project = project_state.save_project(
+                project["path"],
+                project["platforms"],
+            )
+        except (OSError, ValueError) as error:
+            self.project_hub_page.set_status(str(error), success=False)
             return
         self._select_project(project)
 
@@ -231,6 +351,19 @@ class MainWindow(QWidget):
         self.project_page.set_project(project)
         self.project_page.clear_output()
         self.project_page.set_status("Project selected.", success=True)
+        try:
+            self.project_hub_page.set_projects(project_state.get_projects())
+        except (OSError, ValueError) as error:
+            self.project_page.set_status(
+                f"Project opened, but the project list could not be refreshed: {error}",
+                success=False,
+            )
+        self.pages.setCurrentWidget(self.project_page)
+
+    def _set_project_status(self, message: str, success: bool):
+        self.project_page.set_status(message, success)
+        if self.pages.currentWidget() is self.project_hub_page:
+            self.project_hub_page.set_status(message, success)
 
     def open_project(self):
         try:
@@ -242,7 +375,12 @@ class MainWindow(QWidget):
         try:
             self.project_controller.run_project(self._choose_avd)
         except (OSError, RuntimeError, ValueError) as error:
-            self.project_page.set_status(str(error), success=False)
+            self.project_page.append_output(f"\n[Run] {error}\n")
+            self.project_page.set_execution_status(
+                "failed",
+                "Failed to run project",
+            )
+            self.project_page.set_running(False, False)
 
     def _choose_avd(self, avds: list[str]) -> str | None:
         if len(avds) == 1:

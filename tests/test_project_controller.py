@@ -70,7 +70,53 @@ class TestProjectController(unittest.TestCase):
             self.assertEqual(created[0][1], ("android",))
             self.assertTrue((parent / "sample_app" / "pubspec.yaml").is_file())
 
-    def test_reload_and_stop_keys_reach_flutter_run_stdin(self):
+    def test_flutter_output_reports_execution_stages_and_summarizes_failures(self):
+        controller = ProjectController()
+        statuses = []
+        output = []
+        controller.run_status_changed.connect(
+            lambda phase, message: statuses.append((phase, message))
+        )
+        controller.output_received.connect(output.append)
+
+        for line in (
+            "Launching lib/main.dart on emulator-5554 in debug mode...",
+            "Resolving dependencies...",
+            "Running Gradle task 'assembleDebug'...",
+            "Built build/app/outputs/flutter-apk/app-debug.apk",
+            "Installing build/app/outputs/flutter-apk/app-debug.apk...",
+            "Syncing files to device emulator-5554...",
+            "Flutter run key commands.",
+            "Performing hot restart...",
+            "Restarted application in 500ms.",
+        ):
+            controller._update_run_status_from_flutter_line(line)
+
+        self.assertEqual(
+            [phase for phase, _ in statuses],
+            [
+                "checking_flutter",
+                "resolving_dependencies",
+                "building",
+                "installing",
+                "installing",
+                "launching",
+                "running",
+                "restarting",
+                "running",
+            ],
+        )
+
+        controller._set_run_status("building", "Building Flutter project...")
+        controller._fail_run("Gradle task failed with exit code 1.")
+        self.assertEqual(statuses[-1], ("failed", "Build failed"))
+        self.assertIn(
+            "[Run] Gradle task failed with exit code 1.",
+            "".join(output),
+        )
+        controller.deleteLater()
+
+    def test_reload_restart_and_stop_keys_reach_flutter_run_stdin(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             flutter_bin = root / "flutter" / "bin"
@@ -86,7 +132,9 @@ class TestProjectController(unittest.TestCase):
                 'set /p first=\r\n'
                 f'echo first=%first%>>"{keys_file}"\r\n'
                 'set /p second=\r\n'
-                f'echo second=%second%>>"{keys_file}"\r\n',
+                f'echo second=%second%>>"{keys_file}"\r\n'
+                'set /p third=\r\n'
+                f'echo third=%third%>>"{keys_file}"\r\n',
                 encoding="utf-8",
             )
 
@@ -106,6 +154,7 @@ class TestProjectController(unittest.TestCase):
             loop = QEventLoop()
             stop_timer = QTimer()
             stop_timer.setInterval(50)
+            restart_sent = [False]
             stop_sent = [False]
 
             def on_run_state(running, can_reload):
@@ -114,14 +163,19 @@ class TestProjectController(unittest.TestCase):
                 elif not running:
                     loop.quit()
 
-            def stop_after_reload():
-                if keys_file.is_file() and "first=r" in keys_file.read_text(encoding="utf-8"):
-                    if not stop_sent[0]:
-                        stop_sent[0] = True
-                        controller.stop_project()
+            def send_restart_and_stop():
+                if not keys_file.is_file():
+                    return
+                keys = keys_file.read_text(encoding="utf-8")
+                if "first=r" in keys and not restart_sent[0]:
+                    restart_sent[0] = True
+                    controller.restart_project()
+                elif "second=R" in keys and not stop_sent[0]:
+                    stop_sent[0] = True
+                    controller.stop_project()
 
             controller.run_state_changed.connect(on_run_state)
-            stop_timer.timeout.connect(stop_after_reload)
+            stop_timer.timeout.connect(send_restart_and_stop)
             QTimer.singleShot(15000, loop.quit)
 
             with patch.dict(os.environ, {"JAVA_HOME": str(root / "java")}, clear=False):
@@ -135,10 +189,12 @@ class TestProjectController(unittest.TestCase):
             QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
             self.app.processEvents()
 
-            self.assertTrue(stop_sent[0], "Flutter did not receive the reload command.")
+            self.assertTrue(stop_sent[0], "Flutter did not receive the hot restart command.")
+            self.assertTrue(restart_sent[0], "Hot restart was not requested after hot reload.")
             keys = keys_file.read_text(encoding="utf-8")
             self.assertIn("first=r", keys)
-            self.assertIn("second=q", keys)
+            self.assertIn("second=R", keys)
+            self.assertIn("third=q", keys)
 
 
 if __name__ == "__main__":

@@ -96,3 +96,8 @@ def get_active_project() -> dict | None:
     if not project_path.is_dir() or not (project_path / "pubspec.yaml").is_file():
         return None
     return project
+
+
+def get_projects() -> list[dict]:
+    state = _read_state()
+    return list(reversed(list(state["projects"].values())))

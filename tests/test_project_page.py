@@ -1,10 +1,14 @@
 import os
 import sys
+import tempfile
 import unittest
+from unittest.mock import patch
 
 from PySide6.QtWidgets import QApplication
 
+from ui.pages.project_hub import ProjectHubPage
 from ui.pages.projects import ProjectPage
+from ui.window import MainWindow
 
 
 class TestProjectPage(unittest.TestCase):
@@ -13,27 +17,124 @@ class TestProjectPage(unittest.TestCase):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         cls.app = QApplication.instance() or QApplication(sys.argv)
 
-    def test_project_actions_appear_for_selected_project_and_reload_tracks_run(self):
+    def test_workspace_actions_and_explorer_follow_selected_project(self):
         page = ProjectPage()
-        self.assertTrue(page.action_container.isHidden())
+        self.assertFalse(page.open_button.isEnabled())
+        self.assertFalse(page.run_button.isEnabled())
 
         page.set_project({
             "name": "sample_app",
             "path": r"D:\projects\sample_app",
             "platforms": ["android"],
         })
-        self.assertFalse(page.action_container.isHidden())
+        self.assertTrue(page.open_button.isEnabled())
+        self.assertTrue(page.run_button.isEnabled())
+        self.assertFalse(page.restart_button.isEnabled())
+        self.assertEqual(page.workspace_heading.text(), "sample_app")
+        self.assertEqual(page.workspace_hint.text(), r"D:\projects\sample_app")
         self.assertFalse(page.reload_button.isEnabled())
 
         page.set_running(True, True)
         self.assertEqual(page.run_button.text(), "Stop Project")
         self.assertTrue(page.reload_button.isEnabled())
-        self.assertFalse(page.create_button.isEnabled())
-        self.assertFalse(page.choose_button.isEnabled())
+        self.assertTrue(page.restart_button.isEnabled())
+        self.assertFalse(page.open_button.isEnabled())
+        self.assertFalse(page.back_button.isEnabled())
 
         page.set_running(False, False)
         self.assertEqual(page.run_button.text(), "Run Project")
         self.assertFalse(page.reload_button.isEnabled())
+        self.assertFalse(page.restart_button.isEnabled())
+        self.assertTrue(page.back_button.isEnabled())
+
+    def test_execution_status_shows_activity_and_failure_clearly(self):
+        page = ProjectPage()
+        page.set_project({
+            "name": "sample_app",
+            "path": r"D:\projects\sample_app",
+            "platforms": ["android"],
+        })
+
+        page.set_running(True, False)
+        page.set_execution_status("building", "Building Flutter project...")
+        self.assertEqual(page.run_button.text(), "Cancel Run")
+        self.assertEqual(page.status_label.text(), "Building Flutter project...")
+        self.assertFalse(page.checklist.isHidden())
+        self.assertFalse(page._checklist_rows["build"][2].isHidden())
+        self.assertIn("elapsed", page.elapsed_label.text())
+
+        page.set_running(True, True)
+        self.assertEqual(page.run_button.text(), "Stop Project")
+        page.set_running(False, False)
+        page.set_execution_status("failed", "Build failed")
+        self.assertTrue(page._checklist_rows["build"][2].isHidden())
+        self.assertEqual(page.status_label.text(), "Build failed")
+
+    def test_run_checklist_keeps_completed_steps_and_finishes_without_loading(self):
+        page = ProjectPage()
+        page.set_project({
+            "name": "sample_app",
+            "path": r"D:\projects\sample_app",
+            "platforms": ["android"],
+        })
+
+        page.set_execution_status("starting_emulator", "Starting Android emulator...")
+        page.set_execution_status("waiting_for_device", "Waiting for emulator...")
+        page.set_execution_status("building", "Building Flutter project...")
+        page.set_execution_status("installing", "Installing application...")
+        page.set_execution_status("launching", "Launching application...")
+        page.set_execution_status("running", "Application running on emulator")
+
+        self.assertEqual(
+            list(page._checklist_rows),
+            ["emulator", "boot", "build", "install", "launch"],
+        )
+        for key in ("emulator", "boot", "build", "install", "launch"):
+            marker, label, activity = page._checklist_rows[key]
+            self.assertEqual(marker.text(), "✓")
+            self.assertIn("#15803D", label.styleSheet())
+            self.assertTrue(activity.isHidden())
+        self.assertEqual(page.status_label.text(), "Application running on emulator")
+        self.assertIn("#15803D", page.status_label.styleSheet())
+        self.assertFalse(page._execution_active)
+        page.deleteLater()
+
+    def test_hub_lists_projects_and_opens_clicked_item(self):
+        page = ProjectHubPage()
+        project = {
+            "name": "sample_app",
+            "path": r"D:\projects\sample_app",
+            "platforms": ["android"],
+        }
+        selected = []
+        page.project_selected.connect(selected.append)
+        page.set_projects([project])
+
+        self.assertEqual(page.project_list.count(), 1)
+        self.assertEqual(page.project_list.item(0).text(), "sample_app")
+        page.project_list.itemClicked.emit(page.project_list.item(0))
+        self.assertEqual(selected, [project])
+
+    def test_installed_startup_shows_hub_instead_of_active_project(self):
+        project = {
+            "name": "sample_app",
+            "path": r"D:\projects\sample_app",
+            "platforms": ["android"],
+        }
+        with patch(
+            "ui.window.get_completed_installation",
+            return_value={"root_path": tempfile.gettempdir(), "paths": {}},
+        ), patch("ui.window.project_state.get_projects", return_value=[project]), patch(
+            "ui.window.project_state.get_active_project",
+            side_effect=AssertionError("The active project should not auto-open."),
+        ):
+            window = MainWindow()
+            try:
+                self.assertIs(window.pages.currentWidget(), window.project_hub_page)
+                self.assertEqual(window.project_hub_page.project_list.count(), 1)
+                self.assertIsNone(window.project_controller.project)
+            finally:
+                window.close()
 
 
 if __name__ == "__main__":
