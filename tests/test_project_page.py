@@ -122,6 +122,42 @@ class TestProjectPage(unittest.TestCase):
         page.project_list.itemClicked.emit(page.project_list.item(0))
         self.assertEqual(selected, [project])
 
+    def test_created_project_is_opened_and_marked_active_in_hub(self):
+        project = {
+            "name": "sample_app",
+            "path": r"D:\projects\sample_app",
+            "platforms": ["android"],
+        }
+        with patch("ui.window.get_completed_installation", return_value=None):
+            window = MainWindow()
+        try:
+            with patch(
+                "ui.window.project_state.save_project",
+                return_value=project,
+            ), patch(
+                "ui.window.project_state.get_projects",
+                return_value=[project],
+            ):
+                window.project_controller.project_created.emit(
+                    project["path"],
+                    tuple(project["platforms"]),
+                )
+
+            self.assertIs(
+                window.pages.currentWidget(),
+                window.project_page,
+            )
+            self.assertEqual(window.project_controller.project, project)
+            active_item = window.project_hub_page.project_list.currentItem()
+            self.assertIsNotNone(active_item)
+            self.assertEqual(
+                active_item.data(Qt.ItemDataRole.UserRole),
+                project,
+            )
+            self.assertTrue(active_item.isSelected())
+        finally:
+            window.close()
+
     def test_installed_startup_shows_hub_instead_of_active_project(self):
         project = {
             "name": "sample_app",

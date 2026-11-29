@@ -192,13 +192,22 @@ class ProjectHubPage(QWidget):
         content_layout.addStretch(1)
         root.addWidget(content, 1)
 
-    def set_projects(self, projects: list[dict]):
+    def set_projects(
+        self,
+        projects: list[dict],
+        active_project: dict | None = None,
+    ):
         self.project_list.clear()
         for project in projects:
             item = QListWidgetItem(project["name"])
             item.setData(Qt.ItemDataRole.UserRole, project)
             item.setToolTip(project["path"])
             self.project_list.addItem(item)
+            if (
+                active_project is not None
+                and project["path"] == active_project["path"]
+            ):
+                self.project_list.setCurrentItem(item)
 
     def set_status(self, message: str, success: bool = True):
         color = "#62645D" if success else "#A33A32"

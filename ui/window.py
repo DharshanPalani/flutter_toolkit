@@ -540,7 +540,10 @@ class MainWindow(QWidget):
         self.project_page.clear_output()
         self.project_page.set_status("Project selected.", success=True)
         try:
-            self.project_hub_page.set_projects(project_state.get_projects())
+            self.project_hub_page.set_projects(
+                project_state.get_projects(),
+                active_project=project,
+            )
         except (OSError, ValueError) as error:
             self.project_page.set_status(
                 f"Project opened, but the project list could not be refreshed: {error}",
