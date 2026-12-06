@@ -30,7 +30,7 @@ from installer.worker import InstallWorker
 from installer.install_state import (
     begin_install, get_completed_installation, mark_installation_complete
 )
-from installer import android_project, project_manager, project_state
+from installer import android_project, emulator_manager, project_manager, project_state
 
 
 class MainWindow(QWidget):
@@ -143,6 +143,15 @@ class MainWindow(QWidget):
         self.settings_page.refresh_emulators_clicked.connect(
             self.refresh_emulators
         )
+        self.settings_page.start_emulator_requested.connect(
+            self.start_emulator
+        )
+        self.settings_page.stop_emulator_requested.connect(
+            self.stop_emulator
+        )
+        self.settings_page.reset_emulator_requested.connect(
+            self.reset_emulator
+        )
         self.project_page.back_clicked.connect(
             self.show_project_hub
         )
@@ -217,25 +226,148 @@ class MainWindow(QWidget):
         self.pages.setCurrentWidget(self.settings_page)
 
     def refresh_emulators(self):
-        if not self.installed_environment:
-            self.settings_page.set_error(
-                "Install Flutter Toolkit before managing emulators."
+        try:
+            context = self._emulator_context()
+        except (OSError, RuntimeError, ValueError) as error:
+            self.settings_page.set_error(str(error))
+            return
+
+        try:
+            statuses = emulator_manager.list_avd_statuses(
+                context["avd_home"], context["adb"], context["env"]
+            )
+        except (OSError, RuntimeError) as error:
+            try:
+                names = emulator.find_existing_avds(context["avd_home"])
+            except OSError as list_error:
+                self.settings_page.set_error(f"Could not list emulators: {list_error}")
+                return
+            self.settings_page.set_emulators(names, context["avd_home"])
+            self.settings_page.set_status_message(
+                f"Emulator status is unavailable: {error}", success=False
             )
             return
 
+        self.settings_page.set_emulators(statuses, context["avd_home"])
+
+    def _emulator_context(self) -> dict:
+        """Resolve AVD home, emulator tools and process environment for management actions."""
+        if not self.installed_environment:
+            raise RuntimeError("Install Flutter Toolkit before managing emulators.")
         paths = self.installed_environment["paths"]
-        avd_home = Path(
-            paths.get(
-                "avd_home",
-                Path(self.installed_environment["root_path"]) / "android-avd",
-            )
-        )
+        root_path = Path(self.installed_environment["root_path"])
+        android_dir = Path(paths.get("android", root_path / "android-sdk"))
+        logs_dir = Path(paths.get("logs", root_path / "logs"))
+        return {
+            "avd_home": Path(paths.get("avd_home", root_path / "android-avd")),
+            "adb": android_dir / "platform-tools" / "adb.exe",
+            "emulator_exe": android_dir / "emulator" / "emulator.exe",
+            "log_path": logs_dir / "emulator.log",
+            "env": android_project.android_build_environment(self.installed_environment),
+        }
+
+    def start_emulator(self, avd_name: str):
         try:
-            avds = emulator.find_existing_avds(avd_home)
-        except OSError as error:
-            self.settings_page.set_error(f"Could not list emulators: {error}")
+            context = self._emulator_context()
+        except (OSError, RuntimeError, ValueError) as error:
+            self.settings_page.set_status_message(str(error), success=False)
             return
-        self.settings_page.set_emulators(avds, avd_home)
+
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            emulator_manager.start_avd(
+                avd_name,
+                context["avd_home"],
+                context["emulator_exe"],
+                context["adb"],
+                env=context["env"],
+                log_path=context["log_path"],
+            )
+        except (OSError, RuntimeError, ValueError) as error:
+            self.refresh_emulators()
+            self.settings_page.set_status_message(str(error), success=False)
+            return
+        finally:
+            QApplication.restoreOverrideCursor()
+
+        self.refresh_emulators()
+        self.settings_page.set_status_message(
+            f"Starting Android emulator '{avd_name}'...", success=True
+        )
+        QTimer.singleShot(5000, self.refresh_emulators)
+        QTimer.singleShot(20000, self.refresh_emulators)
+
+    def stop_emulator(self, avd_name: str):
+        try:
+            context = self._emulator_context()
+        except (OSError, RuntimeError, ValueError) as error:
+            self.settings_page.set_status_message(str(error), success=False)
+            return
+
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            result = emulator_manager.stop_avd(
+                avd_name, context["adb"], env=context["env"]
+            )
+        except (OSError, RuntimeError, ValueError) as error:
+            self.refresh_emulators()
+            self.settings_page.set_status_message(str(error), success=False)
+            return
+        finally:
+            QApplication.restoreOverrideCursor()
+
+        self.refresh_emulators()
+        self.settings_page.set_status_message(
+            f"Stopped Android emulator '{avd_name}'."
+            if result.get("stopped")
+            else f"Android emulator '{avd_name}' was not running.",
+            success=True,
+        )
+
+    def reset_emulator(self, avd_name: str):
+        confirmed = QMessageBox.question(
+            self,
+            "Reset Android Emulator",
+            f"Reset '{avd_name}'?\n\n"
+            "This stops the emulator and permanently deletes its saved data, "
+            "snapshots and stale lock files so the next start boots a clean device.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if confirmed != QMessageBox.StandardButton.Yes:
+            return
+
+        try:
+            context = self._emulator_context()
+        except (OSError, RuntimeError, ValueError) as error:
+            self.settings_page.set_status_message(str(error), success=False)
+            return
+
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            result = emulator_manager.reset_avd(
+                avd_name,
+                context["avd_home"],
+                context["adb"],
+                env=context["env"],
+            )
+        except (OSError, RuntimeError, ValueError) as error:
+            self.refresh_emulators()
+            self.settings_page.set_status_message(str(error), success=False)
+            return
+        finally:
+            QApplication.restoreOverrideCursor()
+
+        freed_mb = result.get("freed_bytes", 0) / (1024 * 1024)
+        detail = (
+            f" {freed_mb:.0f} MB of saved state cleared."
+            if freed_mb >= 1
+            else " Saved state cleared."
+        )
+        self.refresh_emulators()
+        self.settings_page.set_status_message(
+            f"Reset Android emulator '{avd_name}'.{detail}", success=True
+        )
 
     def check_for_updates(self):
         if (

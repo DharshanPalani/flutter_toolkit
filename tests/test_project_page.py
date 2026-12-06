@@ -5,7 +5,15 @@ import unittest
 from unittest.mock import patch
 
 from PySide6.QtCore import Qt, QSize
-from PySide6.QtWidgets import QApplication, QComboBox, QDialog, QLabel, QLineEdit
+from PySide6.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QDialog,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+)
+
 
 from installer import project_manager
 from ui.pages.directory import DirectoryPage
@@ -359,9 +367,12 @@ class TestProjectPage(unittest.TestCase):
             "ui.window.get_completed_installation",
             return_value=installation,
         ), patch("ui.window.project_state.get_projects", return_value=[]), patch(
-            "ui.window.emulator.find_existing_avds",
-            return_value=["flutter_emulator", "Pixel_API_35"],
-        ) as find_avds:
+            "ui.window.emulator_manager.list_avd_statuses",
+            return_value=[
+                {"name": "flutter_emulator", "state": "stopped", "running": False},
+                {"name": "Pixel_API_35", "state": "running", "running": True},
+            ],
+        ) as list_statuses:
             window = MainWindow()
             try:
                 self.assertEqual(
@@ -402,7 +413,7 @@ class TestProjectPage(unittest.TestCase):
                     window.settings_page.emulator_list.item(1).toolTip(),
                     r"D:\FlutterToolkit\android-avd\Pixel_API_35.avd",
                 )
-                find_avds.assert_called_once()
+                list_statuses.assert_called_once()
 
                 window.settings_page.back_button.click()
                 self.assertIs(
@@ -411,6 +422,150 @@ class TestProjectPage(unittest.TestCase):
                 )
             finally:
                 window.close()
+
+    def test_settings_emulator_actions_call_emulator_manager(self):
+        installation = {
+            "root_path": r"D:\FlutterToolkit",
+            "paths": {
+                "android": r"D:\FlutterToolkit\android-sdk",
+                "avd_home": r"D:\FlutterToolkit\android-avd",
+                "logs": r"D:\FlutterToolkit\logs",
+            },
+        }
+        statuses = [{"name": "flutter_emulator", "state": "stopped"}]
+        with patch(
+            "ui.window.get_completed_installation", return_value=installation
+        ), patch("ui.window.project_state.get_projects", return_value=[]), patch(
+            "ui.window.emulator_manager.list_avd_statuses", return_value=statuses
+        ), patch(
+            "ui.window.emulator_manager.start_avd", return_value={"pid": 7}
+        ) as start_avd, patch(
+            "ui.window.emulator_manager.stop_avd", return_value={"stopped": True}
+        ) as stop_avd, patch(
+            "ui.window.emulator_manager.reset_avd",
+            return_value={
+                "name": "flutter_emulator",
+                "stopped": True,
+                "removed": ["snapshots"],
+                "freed_bytes": 2 * 1024 * 1024,
+            },
+        ) as reset_avd, patch(
+            "ui.window.android_project.android_build_environment",
+            return_value={"ANDROID_AVD_HOME": r"D:\FlutterToolkit\android-avd"},
+        ), patch(
+            "ui.window.QMessageBox.question",
+            return_value=QMessageBox.StandardButton.Yes,
+        ):
+            window = MainWindow()
+            try:
+                window.start_emulator("flutter_emulator")
+                args, kwargs = start_avd.call_args
+                self.assertEqual(args[0], "flutter_emulator")
+                self.assertEqual(str(args[1]), r"D:\FlutterToolkit\android-avd")
+                self.assertEqual(
+                    str(args[2]),
+                    r"D:\FlutterToolkit\android-sdk\emulator\emulator.exe",
+                )
+                self.assertEqual(
+                    str(args[3]),
+                    r"D:\FlutterToolkit\android-sdk\platform-tools\adb.exe",
+                )
+                self.assertEqual(
+                    kwargs["env"],
+                    {"ANDROID_AVD_HOME": r"D:\FlutterToolkit\android-avd"},
+                )
+                self.assertEqual(
+                    str(kwargs["log_path"]), r"D:\FlutterToolkit\logs\emulator.log"
+                )
+                self.assertIn(
+                    "Starting Android emulator 'flutter_emulator'",
+                    window.settings_page.status_label.text(),
+                )
+
+                window.stop_emulator("flutter_emulator")
+                stop_avd.assert_called_once()
+                self.assertIn(
+                    "Stopped Android emulator 'flutter_emulator'",
+                    window.settings_page.status_label.text(),
+                )
+
+                window.reset_emulator("flutter_emulator")
+                reset_avd.assert_called_once()
+                self.assertIn(
+                    "2 MB of saved state cleared",
+                    window.settings_page.status_label.text(),
+                )
+            finally:
+                window.close()
+
+    def test_settings_reset_requires_confirmation(self):
+        with patch("ui.window.get_completed_installation", return_value=None):
+            window = MainWindow()
+        try:
+            with patch(
+                "ui.window.QMessageBox.question",
+                return_value=QMessageBox.StandardButton.No,
+            ), patch("ui.window.emulator_manager.reset_avd") as reset_avd:
+                window.reset_emulator("flutter_emulator")
+            reset_avd.assert_not_called()
+        finally:
+            window.close()
+
+    def test_settings_emulator_rows_expose_start_stop_reset_actions(self):
+        page = SettingsPage()
+        started, stopped, reset = [], [], []
+        page.start_emulator_requested.connect(started.append)
+        page.stop_emulator_requested.connect(stopped.append)
+        page.reset_emulator_requested.connect(reset.append)
+
+        page.set_emulators(
+            [
+                {"name": "idle_avd", "state": "stopped"},
+                {"name": "boot_avd", "state": "booting"},
+                {"name": "live_avd", "state": "running"},
+            ],
+            r"D:\FlutterToolkit\android-avd",
+        )
+
+        self.assertEqual(page.emulator_list.count(), 3)
+        self.assertEqual(
+            page.status_label.text(), "3 emulators available · 2 running"
+        )
+        self.assertEqual(
+            page.emulator_list.item(2).toolTip(),
+            r"D:\FlutterToolkit\android-avd\live_avd.avd",
+        )
+
+        idle = page.emulator_rows["idle_avd"]
+        booting = page.emulator_rows["boot_avd"]
+        live = page.emulator_rows["live_avd"]
+        self.assertEqual(idle["status"].text(), "Stopped")
+        self.assertTrue(idle["start"].isEnabled())
+        self.assertFalse(idle["stop"].isEnabled())
+        self.assertEqual(booting["status"].text(), "Starting...")
+        self.assertFalse(booting["start"].isEnabled())
+        self.assertTrue(booting["stop"].isEnabled())
+        self.assertEqual(live["status"].text(), "Running")
+        self.assertFalse(live["start"].isEnabled())
+        self.assertTrue(live["stop"].isEnabled())
+        self.assertEqual(live["reset"].accessibleName(), "Reset emulator live_avd")
+
+        idle["start"].click()
+        idle["stop"].click()  # disabled, must not emit
+        live["stop"].click()
+        live["reset"].click()
+        self.assertEqual(started, ["idle_avd"])
+        self.assertEqual(stopped, ["live_avd"])
+        self.assertEqual(reset, ["live_avd"])
+
+    def test_settings_reports_when_no_emulators_exist(self):
+        page = SettingsPage()
+        page.set_emulators([], r"D:\FlutterToolkit\android-avd")
+        self.assertEqual(page.emulator_list.count(), 0)
+        self.assertEqual(
+            page.status_label.text(), "No emulators found in this location."
+        )
+        self.assertIn("#DC2626", page.status_label.styleSheet())
 
     def test_settings_can_select_and_persist_dark_theme(self):
         page = SettingsPage()

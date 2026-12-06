@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QFrame,
@@ -27,10 +27,26 @@ from ui.theme import (
 class SettingsPage(QWidget):
     back_clicked = Signal()
     refresh_emulators_clicked = Signal()
+    start_emulator_requested = Signal(str)
+    stop_emulator_requested = Signal(str)
+    reset_emulator_requested = Signal(str)
     theme_changed = Signal(str)
+
+    # Mirrors installer.emulator_manager state values; kept local so the page stays a view.
+    _STATE_LABELS = {
+        "running": "Running",
+        "booting": "Starting...",
+        "stopped": "Stopped",
+    }
+    _STATE_STYLES = {
+        "running": "font-size: 11px; font-weight: 600; color: #15803D;",
+        "booting": "font-size: 11px; font-weight: 600; color: #B45309;",
+        "stopped": "font-size: 11px; font-weight: 600; color: #77756F;",
+    }
 
     def __init__(self):
         super().__init__()
+        self.emulator_rows: dict[str, dict] = {}
 
         root = QHBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -149,11 +165,14 @@ class SettingsPage(QWidget):
                 padding: 4px;
             }
             QListWidget::item {
-                padding: 11px 10px;
+                padding: 0px;
                 border-bottom: 1px solid #F3F4F6;
             }
         """)
         content_layout.addWidget(self.emulator_list, 1)
+        self.emulator_list.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
 
         self.status_label = QLabel("")
         self.status_label.setWordWrap(True)
@@ -327,36 +346,147 @@ class SettingsPage(QWidget):
         save_theme(theme)
         self.theme_changed.emit(theme)
 
-    def set_emulators(self, names: list[str], avd_home: str | Path):
-        avd_home = Path(avd_home)
-        # Temporarily keep the AVD location hidden from the settings UI.
-        # self.avd_home_label.setText(f"AVD location: {avd_home}")
-        self.emulator_list.clear()
-        for name in names:
-            item = QListWidgetItem(name)
-            item.setToolTip(str(avd_home / f"{name}.avd"))
-            self.emulator_list.addItem(item)
+    def set_emulators(self, emulators: list, avd_home: str | Path):
+        """Render one row per emulator with Start, Stop and Reset actions.
 
-        count = len(names)
-        if count:
-            set_widget_stylesheet(
-                self.status_label,
-                "font-size: 12px; color: #77756F; margin-top: 10px;"
-            )
-            self.status_label.setText(
-                f"{count} emulator{'s' if count != 1 else ''} available"
+        ``emulators`` accepts status dictionaries from
+        :func:`installer.emulator_manager.list_avd_statuses` or plain names.
+        """
+        avd_home = Path(avd_home)
+        self.emulator_list.clear()
+        self.emulator_rows = {}
+
+        for entry in emulators:
+            info = self._emulator_info(entry)
+            if not info["name"]:
+                continue
+            self._add_emulator_row(info, avd_home)
+
+        count = len(self.emulator_rows)
+        if not count:
+            self.set_status_message("No emulators found in this location.", success=False)
+            return
+
+        running = sum(
+            1 for info in self.emulator_rows.values() if info["state"] != "stopped"
+        )
+        summary = f"{count} emulator{'s' if count != 1 else ''} available"
+        summary += f" · {running} running" if running else " · all stopped"
+        self.set_status_message(summary, success=True)
+
+    @staticmethod
+    def _emulator_info(entry) -> dict:
+        if isinstance(entry, dict):
+            return {
+                "name": str(entry.get("name") or ""),
+                "state": str(entry.get("state") or "stopped"),
+            }
+        return {"name": str(entry), "state": "stopped"}
+
+    def _action_button(self, text: str, accessible_name: str, is_primary: bool) -> QPushButton:
+        button = QPushButton(text)
+        button.setObjectName(
+            "emulatorPrimaryAction" if is_primary else "emulatorActionButton"
+        )
+        button.setAccessibleName(accessible_name)
+        button.setToolTip(accessible_name)
+        button.setFixedSize(52, 24)
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        if is_primary:
+            stylesheet = (
+                "QPushButton#emulatorPrimaryAction { background-color: #2563EB; "
+                "color: #FFFFFF; border: none; border-radius: 5px; font-size: 11px; "
+                "font-weight: 600; }"
+                " QPushButton#emulatorPrimaryAction:hover { background-color: #1D4ED8; }"
+                " QPushButton#emulatorPrimaryAction:disabled { background-color: #93B4F5; "
+                "color: #FFFFFF; }"
             )
         else:
-            set_widget_stylesheet(
-                self.status_label,
-                "font-size: 12px; color: #77756F; margin-top: 10px;"
+            stylesheet = (
+                "QPushButton#emulatorActionButton { background-color: #FFFFFF; "
+                "color: #404040; border: 1px solid #D1D5DB; border-radius: 5px; "
+                "font-size: 11px; font-weight: 600; }"
+                " QPushButton#emulatorActionButton:hover { background-color: #F9FAFB; "
+                "border-color: #9CA3AF; }"
+                " QPushButton#emulatorActionButton:disabled { color: #A3A3A3; "
+                "border-color: #E5E7EB; background-color: #F9FAFB; }"
             )
-            self.status_label.setText("No emulators found in this location.")
+        set_widget_stylesheet(button, stylesheet)
+        return button
+
+    def _add_emulator_row(self, info: dict, avd_home: Path):
+        name = info["name"]
+        state = info["state"] if info["state"] in self._STATE_LABELS else "stopped"
+
+        row = QWidget()
+        row.setObjectName("emulatorRow")
+        row_layout = QHBoxLayout(row)
+        row_layout.setContentsMargins(11, 3, 8, 3)
+        row_layout.setSpacing(6)
+
+        name_label = QLabel(name)
+        name_label.setObjectName("emulatorName")
+        name_label.setMinimumWidth(0)
+        set_widget_stylesheet(
+            name_label,
+            "font-size: 13px; font-weight: 600; color: #242424; background-color: transparent;",
+        )
+        row_layout.addWidget(name_label, 1)
+
+        state_label = QLabel(self._STATE_LABELS[state])
+        state_label.setObjectName("emulatorStateLabel")
+        set_widget_stylesheet(
+            state_label, self._STATE_STYLES[state] + " background-color: transparent;"
+        )
+        row_layout.addWidget(state_label)
+
+        start_button = self._action_button("Start", f"Start emulator {name}", True)
+        stop_button = self._action_button("Stop", f"Stop emulator {name}", False)
+        reset_button = self._action_button("Reset", f"Reset emulator {name}", False)
+        start_button.setEnabled(state == "stopped")
+        stop_button.setEnabled(state != "stopped")
+        start_button.clicked.connect(
+            lambda _checked=False, avd=name: self.start_emulator_requested.emit(avd)
+        )
+        stop_button.clicked.connect(
+            lambda _checked=False, avd=name: self.stop_emulator_requested.emit(avd)
+        )
+        reset_button.clicked.connect(
+            lambda _checked=False, avd=name: self.reset_emulator_requested.emit(avd)
+        )
+        row_layout.addWidget(start_button)
+        row_layout.addWidget(stop_button)
+        row_layout.addWidget(reset_button)
+
+        item = QListWidgetItem(name)
+        item.setToolTip(str(avd_home / f"{name}.avd"))
+        item.setSizeHint(QSize(0, 32))
+        self.emulator_list.addItem(item)
+        self.emulator_list.setItemWidget(item, row)
+
+        self.emulator_rows[name] = {
+            "state": state,
+            "widget": row,
+            "status": state_label,
+            "start": start_button,
+            "stop": stop_button,
+            "reset": reset_button,
+        }
+
+    def set_status_message(self, message: str, success: bool = True):
+        set_widget_stylesheet(
+            self.status_label,
+            "font-size: 12px; margin-top: 10px; "
+            + ("color: #77756F;" if success else "color: #DC2626;"),
+        )
+        self.status_label.setText(message)
 
     def set_error(self, message: str):
         self.emulator_list.clear()
+        self.emulator_rows = {}
         set_widget_stylesheet(
             self.status_label,
-            "font-size: 12px; color: #DC2626; margin-top: 10px;"
+            "font-size: 12px; color: #DC2626; margin-top: 10px;",
         )
         self.status_label.setText(message)
+
