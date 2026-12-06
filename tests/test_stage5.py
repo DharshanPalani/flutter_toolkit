@@ -10,6 +10,7 @@ from unittest.mock import patch
 from PySide6.QtCore import QCoreApplication
 from PySide6.QtWidgets import QApplication
 
+from installer import env_manager
 from installer.logger import close_logging
 from installer.stages import android_sdk, android_tools, prepare
 from installer.worker import InstallWorker
@@ -112,7 +113,7 @@ class TestStage5(unittest.TestCase):
 
     def test_merge_path_entries_preserves_and_deduplicates(self):
         existing = r"C:\Windows\System32;D:\Tools\bin"
-        merged = android_sdk.merge_path_entries(
+        merged = env_manager.merge_path_entries(
             existing,
             [r"d:\tools\bin", r"D:\Dev\android-sdk\platform-tools"],
         )

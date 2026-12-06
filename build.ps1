@@ -59,6 +59,7 @@ if (-not $logoDestination) {
     $logoDestination = "."
 }
 $logoData = "$logoPath;$logoDestination"
+$templateData = "$(Join-Path $projectRoot 'assets\templates');assets\templates"
 $distDirectory = Join-Path $projectRoot "dist"
 $workDirectory = Join-Path $projectRoot "build\pyinstaller"
 $specDirectory = Join-Path $projectRoot "build"
@@ -90,6 +91,7 @@ if ($LASTEXITCODE -ne 0 -or -not (Test-Path $iconPath -PathType Leaf)) {
     --icon $iconPath `
     --add-data $configData `
     --add-data $logoData `
+    --add-data $templateData `
     --distpath $distDirectory `
     --workpath $workDirectory `
     --specpath $specDirectory `

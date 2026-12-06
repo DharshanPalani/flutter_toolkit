@@ -70,6 +70,108 @@ class TestProjectController(unittest.TestCase):
             self.assertEqual(created[0][1], ("android",))
             self.assertTrue((parent / "sample_app" / "pubspec.yaml").is_file())
 
+    def test_create_android_project_renders_the_bundled_template(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            parent = root / "parent folder"
+            parent.mkdir()
+
+            controller = ProjectController()
+            controller.set_installation({
+                "root_path": str(root),
+                "paths": {"android": str(root / "android-sdk")},
+            })
+            created = []
+            failures = []
+            output = []
+            controller.project_created.connect(
+                lambda path, platforms: created.append((path, platforms))
+            )
+            controller.status_changed.connect(
+                lambda message, success: failures.append(message) if not success else None
+            )
+            controller.output_received.connect(output.append)
+
+            controller.create_project(
+                parent,
+                "sample_android",
+                project_type="android",
+                android_identifier="com.example.sample_android",
+            )
+
+            controller.deleteLater()
+            QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+            self.app.processEvents()
+
+            target = parent / "sample_android"
+            self.assertFalse(failures, failures)
+            self.assertEqual(len(created), 1)
+            self.assertEqual(Path(created[0][0]), target)
+            self.assertEqual(created[0][1], ("android",))
+            self.assertTrue((target / "gradlew.bat").is_file())
+            self.assertTrue((target / "gradle" / "wrapper" / "gradle-wrapper.jar").is_file())
+            settings = (target / "settings.gradle.kts").read_text(encoding="utf-8")
+            self.assertIn('rootProject.name = "sample_android"', settings)
+            self.assertTrue(
+                (
+                    target
+                    / "app"
+                    / "src"
+                    / "main"
+                    / "java"
+                    / "com"
+                    / "example"
+                    / "sample_android"
+                    / "MainActivity.java"
+                ).is_file()
+            )
+            self.assertIn("Rendered", "".join(output))
+
+    def test_android_projects_reject_hot_reload_and_resolve_the_launch_component(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            parent = root / "parent"
+            parent.mkdir()
+
+            controller = ProjectController()
+            controller.set_installation({
+                "root_path": str(root),
+                "paths": {"android": str(root / "android-sdk")},
+            })
+            controller.create_project(parent, "sample_android", project_type="android")
+            target = parent / "sample_android"
+            controller.set_project({
+                "name": "sample_android",
+                "path": str(target),
+                "type": "android",
+                "platforms": ["android"],
+            })
+
+            self.assertEqual(controller._project_path(), target)
+            self.assertEqual(
+                controller._android_launch_component(),
+                "com.example.sample_android/.MainActivity",
+            )
+
+            messages = []
+            controller.status_changed.connect(
+                lambda message, success: messages.append((message, success))
+            )
+            controller.reload_project()
+            controller.restart_project()
+
+            controller.deleteLater()
+            QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+            self.app.processEvents()
+
+            self.assertEqual(
+                messages,
+                [
+                    ("Hot reload is only available for Flutter projects.", False),
+                    ("Hot restart is only available for Flutter projects.", False),
+                ],
+            )
+
     def test_flutter_output_reports_execution_stages_and_summarizes_failures(self):
         controller = ProjectController()
         statuses = []

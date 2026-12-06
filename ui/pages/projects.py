@@ -210,26 +210,48 @@ class ProjectPage(QWidget):
         self.reload_button.clicked.connect(self.reload_project_clicked.emit)
         self.restart_button.clicked.connect(self.restart_project_clicked.emit)
         self._has_project = False
+        self._project_type = "flutter"
         self.set_project(None)
 
     def set_project(self, project: dict | None):
         if project is None:
             self._has_project = False
+            self._project_type = "flutter"
             self.project_label.setText("No project selected")
             self.project_label.setToolTip("")
             self.workspace_heading.setText("Workspace")
             self.workspace_hint.setText("Open the project in VS Code to edit.")
+            self.workspace_hint.setToolTip("")
+            self.output.setPlaceholderText(
+                "Flutter command output will appear here."
+            )
             self.set_execution_status("idle", "Ready to run")
             self.set_running(False, False)
             self.open_button.setEnabled(False)
             self.run_button.setEnabled(False)
+            self.reload_button.show()
+            self.restart_button.show()
             return
 
         self._has_project = True
+        self._project_type = project.get("type", "flutter")
+        is_android = self._project_type == "android"
         self.project_label.setText(project["name"])
         self.project_label.setToolTip(project["path"])
         self.workspace_heading.setText(project["name"])
         self.workspace_hint.setText(project["path"])
+        self.workspace_hint.setToolTip(
+            "Native Android (Java) project that builds with the bundled Gradle Wrapper."
+            if is_android
+            else "Flutter project."
+        )
+        self.output.setPlaceholderText(
+            "Gradle build output will appear here."
+            if is_android
+            else "Flutter command output will appear here."
+        )
+        self.reload_button.setVisible(not is_android)
+        self.restart_button.setVisible(not is_android)
         self.set_execution_status("idle", "Ready to run")
         self.open_button.setEnabled(True)
         self.run_button.setEnabled(True)
@@ -237,7 +259,10 @@ class ProjectPage(QWidget):
 
     def set_running(self, running: bool, can_reload: bool = False):
         if running:
-            self.run_button.setText("Stop Project" if can_reload else "Cancel Run")
+            if can_reload or self._project_type == "android":
+                self.run_button.setText("Stop Project")
+            else:
+                self.run_button.setText("Cancel Run")
         else:
             self.run_button.setText("Run Project")
         self.run_button.setEnabled(self._has_project)
@@ -300,21 +325,29 @@ class ProjectPage(QWidget):
             self.run_button.setText("Stopping...")
             self.run_button.setEnabled(False)
 
-    def _update_checklist(self, phase: str):
+    def _checklist_steps(self) -> dict[str, tuple[str, str]]:
         steps = {
             "checking_device": ("device", "Checking for Android emulator"),
             "selecting_emulator": ("selection", "Selecting Android emulator"),
             "starting_emulator": ("emulator", "Starting Android emulator"),
             "waiting_for_device": ("boot", "Waiting for Android emulator to start"),
-            "checking_flutter": ("flutter", "Preparing Flutter app"),
             "resolving_dependencies": ("dependencies", "Resolving dependencies"),
             "building": ("build", "Building app with Gradle"),
             "installing": ("install", "Installing app on emulator"),
             "launching": ("launch", "Launching app on emulator"),
-            "reloading": ("reload", "Applying hot reload"),
-            "restarting": ("restart", "Restarting app"),
-            "stopping": ("stop", "Stopping Flutter run session"),
         }
+        if self._project_type == "android":
+            steps["building"] = ("build", "Building the APK with Gradle")
+            steps["stopping"] = ("stop", "Stopping run session")
+        else:
+            steps["checking_flutter"] = ("flutter", "Preparing Flutter app")
+            steps["reloading"] = ("reload", "Applying hot reload")
+            steps["restarting"] = ("restart", "Restarting app")
+            steps["stopping"] = ("stop", "Stopping Flutter run session")
+        return steps
+
+    def _update_checklist(self, phase: str):
+        steps = self._checklist_steps()
 
         if phase == "idle" or phase == "checking_device":
             self._clear_checklist()

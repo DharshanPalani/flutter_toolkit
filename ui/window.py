@@ -7,7 +7,7 @@ from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QStackedWidget, QMessageBox,
     QDialog, QDialogButtonBox, QLabel, QFileDialog, QInputDialog,
-    QLineEdit, QProgressDialog
+    QLineEdit, QProgressDialog, QComboBox, QHBoxLayout
 )
 
 from app_config import get_logo_path
@@ -30,7 +30,7 @@ from installer.worker import InstallWorker
 from installer.install_state import (
     begin_install, get_completed_installation, mark_installation_complete
 )
-from installer import project_manager, project_state
+from installer import android_project, project_manager, project_state
 
 
 class MainWindow(QWidget):
@@ -377,11 +377,11 @@ class MainWindow(QWidget):
         self.project_hub_page.set_projects(projects)
         self.pages.setCurrentWidget(self.project_hub_page)
 
-    def _prompt_project_name(self) -> str | None:
+    def _prompt_new_project(self) -> tuple[str, str, str | None] | None:
         dialog = QDialog(self)
         dialog.setObjectName("projectNameDialog")
         dialog.setWindowTitle("Create New Project")
-        dialog.setFixedWidth(420)
+        dialog.setFixedWidth(440)
         set_widget_stylesheet(dialog, """
             QDialog#projectNameDialog {
                 background-color: #FFFFFF;
@@ -396,7 +396,30 @@ class MainWindow(QWidget):
                 color: #77756F;
                 font-size: 12px;
             }
-            QLineEdit#projectNameInput {
+            QLabel#projectTypeLabel {
+                color: #242424;
+                font-size: 12px;
+                font-weight: 600;
+            }
+            QComboBox#projectTypeCombo {
+                background-color: #F8FAFC;
+                color: #242424;
+                border: 1px solid #D4D4D4;
+                border-radius: 6px;
+                padding: 6px 10px;
+                font-size: 12px;
+                min-height: 22px;
+            }
+            QComboBox#projectTypeCombo:focus {
+                border-color: #2563EB;
+            }
+            QComboBox#projectTypeCombo QAbstractItemView {
+                background-color: #FFFFFF;
+                color: #242424;
+                selection-background-color: #DBEAFE;
+                selection-color: #1E40AF;
+            }
+            QLineEdit#projectNameInput, QLineEdit#projectIdentifierInput {
                 background-color: #F8FAFC;
                 color: #242424;
                 border: 1px solid #D4D4D4;
@@ -405,7 +428,7 @@ class MainWindow(QWidget):
                 font-size: 13px;
                 selection-background-color: #2563EB;
             }
-            QLineEdit#projectNameInput:focus {
+            QLineEdit#projectNameInput:focus, QLineEdit#projectIdentifierInput:focus {
                 border-color: #2563EB;
             }
             QPushButton {
@@ -441,18 +464,93 @@ class MainWindow(QWidget):
         title.setObjectName("projectNameTitle")
         layout.addWidget(title)
 
-        hint = QLabel(
-            "Start with a lowercase letter; use lowercase letters, "
-            "numbers, and underscores."
-        )
+        type_row = QHBoxLayout()
+        type_label = QLabel("Project type")
+        type_label.setObjectName("projectTypeLabel")
+        type_row.addWidget(type_label, 1)
+
+        type_combo = QComboBox()
+        type_combo.setObjectName("projectTypeCombo")
+        for project_type in project_manager.SUPPORTED_PROJECT_TYPES:
+            type_combo.addItem(
+                project_manager.PROJECT_TYPE_LABELS[project_type],
+                project_type,
+            )
+        type_row.addWidget(type_combo, 2)
+        layout.addLayout(type_row)
+
+        hint = QLabel()
         hint.setObjectName("projectNameHint")
         hint.setWordWrap(True)
         layout.addWidget(hint)
 
-        name_input = QLineEdit("my_flutter_app")
+        name_input = QLineEdit()
         name_input.setObjectName("projectNameInput")
-        name_input.selectAll()
         layout.addWidget(name_input)
+
+        identifier_row = QWidget()
+        identifier_layout = QVBoxLayout(identifier_row)
+        identifier_layout.setContentsMargins(0, 0, 0, 0)
+        identifier_layout.setSpacing(6)
+        identifier_label = QLabel("Application ID")
+        identifier_label.setObjectName("projectTypeLabel")
+        identifier_layout.addWidget(identifier_label)
+        identifier_input = QLineEdit()
+        identifier_input.setObjectName("projectIdentifierInput")
+        identifier_input.setPlaceholderText("com.example.my_android_app")
+        identifier_layout.addWidget(identifier_input)
+        layout.addWidget(identifier_row)
+
+        default_names = {
+            project_manager.FLUTTER_PROJECT_TYPE: "my_flutter_app",
+            project_manager.ANDROID_PROJECT_TYPE: "my_android_app",
+        }
+        hints = {
+            project_manager.FLUTTER_PROJECT_TYPE: (
+                "Creates a Flutter app with flutter create. Start with a lowercase "
+                "letter; use lowercase letters, numbers, and underscores."
+            ),
+            project_manager.ANDROID_PROJECT_TYPE: (
+                "Creates a native Android project (Java) that builds with its bundled "
+                "Gradle Wrapper. Start with a lowercase letter; use lowercase letters, "
+                "numbers, and underscores."
+            ),
+        }
+
+        identifier_customized = [False]
+
+        def sync_identifier():
+            if identifier_customized[0]:
+                return
+            try:
+                identifier_input.setText(
+                    android_project.default_android_identifier(name_input.text())
+                )
+            except ValueError:
+                identifier_input.clear()
+
+        def mark_identifier_customized(_text: str):
+            identifier_customized[0] = True
+
+        identifier_input.textEdited.connect(mark_identifier_customized)
+        name_input.textChanged.connect(lambda _text: sync_identifier())
+
+        def apply_project_type():
+            project_type = type_combo.currentData()
+            hint.setText(hints.get(project_type, ""))
+            identifier_customized[0] = False
+            name_input.setText(default_names.get(project_type, "my_flutter_app"))
+            name_input.selectAll()
+            is_android = project_type == project_manager.ANDROID_PROJECT_TYPE
+            identifier_row.setVisible(is_android)
+            if is_android:
+                sync_identifier()
+            dialog.adjustSize()
+
+        type_combo.currentIndexChanged.connect(
+            lambda _index: apply_project_type()
+        )
+        apply_project_type()
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Cancel
@@ -464,33 +562,60 @@ class MainWindow(QWidget):
         create_button.setObjectName("projectNameCreateButton")
         create_button.setText("Create")
         create_button.setDefault(True)
-        buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
         layout.addWidget(buttons)
         name_input.setFocus()
 
+        def accept_dialog():
+            project_type = type_combo.currentData()
+            if project_type == project_manager.ANDROID_PROJECT_TYPE:
+                try:
+                    android_project.validate_android_identifier(
+                        identifier_input.text()
+                    )
+                except ValueError as error:
+                    QMessageBox.warning(dialog, "Invalid application ID", str(error))
+                    identifier_input.setFocus()
+                    identifier_input.selectAll()
+                    return
+            dialog.accept()
+
+        buttons.accepted.connect(accept_dialog)
+
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return None
-        return name_input.text().strip()
+        project_type = type_combo.currentData()
+        android_identifier = None
+        if project_type == project_manager.ANDROID_PROJECT_TYPE:
+            android_identifier = identifier_input.text().strip() or None
+        return name_input.text().strip(), project_type, android_identifier
 
     def create_project(self):
         parent_path = QFileDialog.getExistingDirectory(
             self,
-            "Choose a Parent Folder for the New Flutter Project",
+            "Choose a Parent Folder for the New Project",
         )
         if not parent_path:
             return
 
-        project_name = self._prompt_project_name()
-        if project_name is None:
+        selection = self._prompt_new_project()
+        if selection is None:
             return
+        project_name, project_type, android_identifier = selection
 
-        self.project_hub_page.set_status("Creating your Flutter project...")
+        if project_type == project_manager.ANDROID_PROJECT_TYPE:
+            self.project_hub_page.set_status(
+                "Creating your native Android project..."
+            )
+        else:
+            self.project_hub_page.set_status("Creating your Flutter project...")
         try:
             self.project_controller.create_project(
                 parent_path,
                 project_name,
                 project_manager.SUPPORTED_FLUTTER_PLATFORMS,
+                project_type=project_type,
+                android_identifier=android_identifier,
             )
         except (OSError, RuntimeError, ValueError) as error:
             self.project_hub_page.set_status(str(error), success=False)
@@ -509,7 +634,7 @@ class MainWindow(QWidget):
     def choose_project(self):
         project_path = QFileDialog.getExistingDirectory(
             self,
-            "Choose an Existing Flutter Project",
+            "Choose an Existing Flutter or Android Project",
         )
         if not project_path:
             return

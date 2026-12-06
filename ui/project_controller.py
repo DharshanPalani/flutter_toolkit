@@ -7,11 +7,25 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QProcess, QTimer, Signal
 
 from installer import env_manager
+from installer.android_project import (
+    GRADLE_VERSION,
+    android_gradle_command,
+    create_android_project,
+    debug_apk_path,
+    launch_component,
+)
 from installer.project_manager import (
+    ANDROID_PROJECT_TYPE,
+    FLUTTER_PROJECT_TYPE,
     SUPPORTED_FLUTTER_PLATFORMS,
+    detect_project_type,
     flutter_create_command,
     flutter_run_command,
+    is_flutter_project,
+    is_native_android_project,
+    read_android_identifier,
     validate_project_name,
+    validate_project_type,
     vscode_open_command,
 )
 from installer.stages import android_sdk, emulator, flutter, vscode
@@ -35,6 +49,8 @@ class ProjectController(QObject):
         self._create_process = None
         self._create_record = None
         self._flutter_process = None
+        self._android_build_process = None
+        self._android_build_serial = None
         self._emulator_process = None
         self._adb_process = None
         self._run_requested = False
@@ -59,9 +75,16 @@ class ProjectController(QObject):
         parent_path: str | Path,
         project_name: str,
         platforms: tuple[str, ...] = SUPPORTED_FLUTTER_PLATFORMS,
+        project_type: str = FLUTTER_PROJECT_TYPE,
+        android_identifier: str | None = None,
     ):
+        project_type = validate_project_type(project_type)
         if self._create_process and self._create_process.state() != QProcess.ProcessState.NotRunning:
             self.status_changed.emit("A project is already being created.", False)
+            return
+
+        if project_type == ANDROID_PROJECT_TYPE:
+            self._create_android_project(parent_path, project_name, android_identifier)
             return
 
         parent = Path(parent_path)
@@ -101,6 +124,56 @@ class ProjectController(QObject):
         self.output_received.emit("")
         self.status_changed.emit(f"Creating {project_name}...", True)
         process.start()
+
+    def _create_android_project(
+        self,
+        parent_path: str | Path,
+        project_name: str,
+        android_identifier: str | None = None,
+    ):
+        """Render the bundled native Android template (no external CLI needed)."""
+        parent = Path(parent_path)
+        project_name = validate_project_name(project_name)
+        target = parent / project_name
+        if not parent.is_dir():
+            raise ValueError(f"Parent folder does not exist: {parent}")
+        if target.exists():
+            raise ValueError(f"The project folder already exists: {target}")
+
+        try:
+            android_sdk_path = self._android_directory()
+        except RuntimeError:
+            android_sdk_path = None
+
+        self.output_received.emit("")
+        self.status_changed.emit(
+            f"Creating {project_name} with the bundled Gradle Wrapper...",
+            True,
+        )
+        try:
+            result = create_android_project(
+                parent,
+                project_name,
+                android_identifier=android_identifier,
+                android_sdk_path=android_sdk_path,
+            )
+        except (OSError, RuntimeError, ValueError) as error:
+            self.status_changed.emit(
+                f"Could not create the Android project: {error}",
+                False,
+            )
+            return
+
+        created_path = Path(result["path"])
+        self.output_received.emit(
+            f"Rendered {len(result['files'])} files with Gradle {result['gradle_version']} "
+            f"and Android Gradle Plugin {result['agp_version']}.\n"
+        )
+        self.project_created.emit(str(created_path), (ANDROID_PROJECT_TYPE,))
+        self.status_changed.emit(
+            f"Created native Android project at {created_path}.",
+            True,
+        )
 
     def open_project_in_vscode(self):
         project_path = self._project_path()
@@ -153,18 +226,30 @@ class ProjectController(QObject):
             QTimer.singleShot(5000, self._kill_flutter_process)
             return
 
+        if (
+            self._android_build_process
+            and self._android_build_process.state() != QProcess.ProcessState.NotRunning
+        ):
+            self._android_build_process.kill()
+            self._android_build_process = None
+
         if self._emulator_process and self._emulator_process.state() != QProcess.ProcessState.NotRunning:
             self._emulator_process.kill()
+        was_running = self._run_phase == "running"
         self._run_requested = False
         self._avd_selector = None
         self.run_state_changed.emit(False, False)
-        self._set_run_status("cancelled", "Run cancelled.")
+        if was_running:
+            self._set_run_status("stopped", "Android run session stopped.")
+        else:
+            self._set_run_status("cancelled", "Run cancelled.")
 
     def shutdown(self):
         self._poll_timer.stop()
         processes = (
             self._create_process,
             self._flutter_process,
+            self._android_build_process,
             self._adb_process,
             self._emulator_process,
         )
@@ -179,6 +264,12 @@ class ProjectController(QObject):
                     process.waitForFinished(1000)
 
     def reload_project(self):
+        if self._project_type() == ANDROID_PROJECT_TYPE:
+            self.status_changed.emit(
+                "Hot reload is only available for Flutter projects.",
+                False,
+            )
+            return
         process = self._flutter_process
         if process is None or process.state() == QProcess.ProcessState.NotRunning:
             self.status_changed.emit("Run the project before requesting a hot reload.", False)
@@ -187,6 +278,12 @@ class ProjectController(QObject):
         self._set_run_status("reloading", "Applying hot reload...")
 
     def restart_project(self):
+        if self._project_type() == ANDROID_PROJECT_TYPE:
+            self.status_changed.emit(
+                "Hot restart is only available for Flutter projects.",
+                False,
+            )
+            return
         process = self._flutter_process
         if process is None or process.state() == QProcess.ProcessState.NotRunning:
             self.status_changed.emit("Run the project before requesting a hot restart.", False)
@@ -336,9 +433,17 @@ class ProjectController(QObject):
             return
         self._emulator_process = None
         process.deleteLater()
-        if self._run_requested and self._flutter_process is None:
+        if (
+            self._run_requested
+            and self._flutter_process is None
+            and self._android_build_process is None
+        ):
             if exit_status == QProcess.ExitStatus.CrashExit:
                 self._fail_run("Android Emulator exited unexpectedly.")
+            elif self._project_type() == ANDROID_PROJECT_TYPE:
+                self._fail_run(
+                    f"Android Emulator exited before the app could start (code {exit_code})."
+                )
             else:
                 self._fail_run(
                     f"Android Emulator exited before Flutter could start (code {exit_code})."
@@ -390,7 +495,10 @@ class ProjectController(QObject):
         if exit_code == 0 and output.strip() == "1":
             self._poll_timer.stop()
             try:
-                self._start_flutter(serial)
+                if self._project_type() == ANDROID_PROJECT_TYPE:
+                    self._start_android_build(serial)
+                else:
+                    self._start_flutter(serial)
             except (OSError, RuntimeError, ValueError) as error:
                 self._fail_run(str(error))
             return
@@ -478,6 +586,150 @@ class ProjectController(QObject):
         if process and process.state() != QProcess.ProcessState.NotRunning:
             process.kill()
 
+    def _start_android_build(self, serial: str):
+        """Build the APK with the project's bundled Gradle Wrapper, then install it."""
+        project_path = self._project_path()
+        program, native_arguments = android_gradle_command(project_path, ("assembleDebug",))
+        process = QProcess(self)
+        self._configure_process(process)
+        process.setProgram(program)
+        process.setNativeArguments(native_arguments)
+        process.setWorkingDirectory(str(project_path))
+        process.readyReadStandardOutput.connect(
+            lambda proc=process: self._append_process_output(proc)
+        )
+        process.started.connect(
+            lambda: self._set_run_status(
+                "building",
+                f"Building the APK with Gradle {GRADLE_VERSION}...",
+            )
+        )
+        process.finished.connect(
+            lambda code, status, proc=process: self._finish_android_build(
+                proc, code, status
+            )
+        )
+        process.errorOccurred.connect(
+            lambda error, proc=process: self._handle_android_build_error(proc, error)
+        )
+
+        self._android_build_process = process
+        self._android_build_serial = serial
+        self.run_state_changed.emit(True, False)
+        self._set_run_status(
+            "building",
+            "Building the APK with the bundled Gradle Wrapper...",
+        )
+        process.start()
+
+    def _finish_android_build(
+        self,
+        process: QProcess,
+        exit_code: int,
+        exit_status: QProcess.ExitStatus,
+    ):
+        self._append_process_output(process)
+        if process is not self._android_build_process:
+            return
+
+        serial = self._android_build_serial
+        self._android_build_process = None
+        self._android_build_serial = None
+        process.deleteLater()
+        if not self._run_requested:
+            return
+        if exit_status != QProcess.ExitStatus.NormalExit:
+            self._fail_run("The Gradle build process crashed.")
+            return
+        if exit_code != 0:
+            self._fail_run(f"The Gradle build failed (exit code {exit_code}).")
+            return
+
+        try:
+            apk_path = debug_apk_path(self._project_path())
+        except RuntimeError as error:
+            self._fail_run(str(error))
+            return
+        if not apk_path.is_file():
+            self._fail_run(f"The Gradle build did not produce '{apk_path.name}'.")
+            return
+
+        self._set_run_status(
+            "installing",
+            "Installing the application on the emulator...",
+        )
+        self._run_adb_command(
+            ["-s", serial, "install", "-r", str(apk_path)],
+            lambda output, code, error: self._handle_android_install(
+                serial, output, code, error
+            ),
+        )
+
+    def _handle_android_build_error(self, process: QProcess, error):
+        if process is not self._android_build_process or error != QProcess.ProcessError.FailedToStart:
+            return
+        message = process.errorString()
+        self._android_build_process = None
+        self._android_build_serial = None
+        process.deleteLater()
+        self._fail_run(f"Could not start the Gradle Wrapper: {message}")
+
+    def _handle_android_install(self, serial: str, output: str, exit_code: int, error: str):
+        if not self._run_requested:
+            return
+        if exit_code != 0 or "failure" in output.lower():
+            self._fail_run(
+                error
+                or self._first_line(output)
+                or f"Installing the application failed (exit code {exit_code})."
+            )
+            return
+
+        try:
+            component = self._android_launch_component()
+        except (OSError, RuntimeError, ValueError) as error:
+            self._fail_run(str(error))
+            return
+
+        self._set_run_status(
+            "launching",
+            "Launching the application on the emulator...",
+        )
+        self._run_adb_command(
+            ["-s", serial, "shell", "am", "start", "-n", component],
+            self._handle_android_launch,
+        )
+
+    def _handle_android_launch(self, output: str, exit_code: int, error: str):
+        if not self._run_requested:
+            return
+        if exit_code != 0 or "error" in output.lower():
+            self._fail_run(
+                error
+                or self._first_line(output)
+                or f"Launching the application failed (exit code {exit_code})."
+            )
+            return
+        self._set_run_status("running", "Application running on emulator")
+
+    def _android_launch_component(self) -> str:
+        identifier = (self.project or {}).get("android_identifier")
+        if not identifier:
+            identifier = read_android_identifier(self._project_path())
+        if not identifier:
+            raise RuntimeError(
+                "The Android application id could not be determined for this project."
+            )
+        return launch_component(identifier)
+
+    @staticmethod
+    def _first_line(output: str) -> str:
+        for line in output.splitlines():
+            stripped = line.strip()
+            if stripped:
+                return stripped
+        return ""
+
     def _fail_run(self, message: str):
         phase = self._run_phase
         self._poll_timer.stop()
@@ -485,6 +737,11 @@ class ProjectController(QObject):
         self._avd_selector = None
         if self._adb_process and self._adb_process.state() != QProcess.ProcessState.NotRunning:
             self._adb_process.kill()
+        if (
+            self._android_build_process
+            and self._android_build_process.state() != QProcess.ProcessState.NotRunning
+        ):
+            self._android_build_process.kill()
         if self._emulator_process and self._emulator_process.state() != QProcess.ProcessState.NotRunning:
             self._emulator_process.kill()
         self._append_run_detail(message)
@@ -672,8 +929,22 @@ class ProjectController(QObject):
 
     def _project_path(self) -> Path:
         if not self.project:
-            raise RuntimeError("Select or create a Flutter project first.")
+            raise RuntimeError("Select or create a project first.")
         project_path = Path(self.project["path"])
-        if not project_path.is_dir() or not (project_path / "pubspec.yaml").is_file():
-            raise RuntimeError(f"The selected Flutter project is unavailable: {project_path}")
+        if not project_path.is_dir():
+            raise RuntimeError(f"The selected project is unavailable: {project_path}")
+        if self._project_type() == ANDROID_PROJECT_TYPE:
+            if not is_native_android_project(project_path):
+                raise RuntimeError(f"The selected project is unavailable: {project_path}")
+        elif not is_flutter_project(project_path):
+            raise RuntimeError(f"The selected project is unavailable: {project_path}")
         return project_path
+
+    def _project_type(self) -> str:
+        if not self.project:
+            return FLUTTER_PROJECT_TYPE
+        project_type = self.project.get("type")
+        if project_type in (FLUTTER_PROJECT_TYPE, ANDROID_PROJECT_TYPE):
+            return project_type
+        detected = detect_project_type(self.project.get("path", ""))
+        return detected or FLUTTER_PROJECT_TYPE

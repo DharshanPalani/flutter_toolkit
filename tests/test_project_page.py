@@ -5,8 +5,9 @@ import unittest
 from unittest.mock import patch
 
 from PySide6.QtCore import Qt, QSize
-from PySide6.QtWidgets import QApplication, QLabel
+from PySide6.QtWidgets import QApplication, QComboBox, QDialog, QLabel, QLineEdit
 
+from installer import project_manager
 from ui.pages.directory import DirectoryPage
 from ui.pages.installation import InstallationPage
 from ui.pages.project_hub import ProjectHubPage
@@ -53,6 +54,38 @@ class TestProjectPage(unittest.TestCase):
         self.assertFalse(page.reload_button.isEnabled())
         self.assertFalse(page.restart_button.isEnabled())
         self.assertTrue(page.back_button.isEnabled())
+
+    def test_native_android_projects_hide_flutter_only_controls(self):
+        page = ProjectPage()
+        page.set_project({
+            "name": "sample_android",
+            "path": r"D:\projects\sample_android",
+            "type": "android",
+            "platforms": ["android"],
+        })
+
+        self.assertTrue(page.run_button.isEnabled())
+        self.assertTrue(page.open_button.isEnabled())
+        self.assertTrue(page.reload_button.isHidden())
+        self.assertTrue(page.restart_button.isHidden())
+        self.assertEqual(
+            page.output.placeholderText(),
+            "Gradle build output will appear here.",
+        )
+
+        page.set_running(True, False)
+        self.assertEqual(page.run_button.text(), "Stop Project")
+
+        page.set_execution_status("building", "Building the APK with Gradle 9.5.0...")
+        self.assertFalse(page._checklist_rows["build"][2].isHidden())
+        self.assertEqual(page._checklist_rows["build"][1].text(), "Building the APK with Gradle")
+
+        page.set_execution_status("running", "Application running on emulator")
+        self.assertEqual(page.status_label.text(), "Application running on emulator")
+
+        page.set_running(False, False)
+        self.assertEqual(page.run_button.text(), "Run Project")
+        page.deleteLater()
 
     def test_execution_status_shows_activity_and_failure_clearly(self):
         page = ProjectPage()
@@ -157,6 +190,63 @@ class TestProjectPage(unittest.TestCase):
             self.assertTrue(active_item.isSelected())
         finally:
             window.close()
+
+    def test_new_project_dialog_collects_type_and_application_id(self):
+        captured = {}
+
+        def fake_exec(dialog):
+            combo = dialog.findChild(QComboBox, "projectTypeCombo")
+            name_input = dialog.findChild(QLineEdit, "projectNameInput")
+            identifier_input = dialog.findChild(QLineEdit, "projectIdentifierInput")
+            captured["types"] = [combo.itemData(index) for index in range(combo.count())]
+            captured["flutter_name"] = name_input.text()
+            captured["flutter_identifier_visible"] = identifier_input.isVisibleTo(dialog)
+
+            combo.setCurrentIndex(
+                combo.findData(project_manager.ANDROID_PROJECT_TYPE)
+            )
+            captured["android_name"] = name_input.text()
+            captured["android_identifier"] = identifier_input.text()
+            captured["android_identifier_visible"] = identifier_input.isVisibleTo(dialog)
+
+            name_input.setText("custom_app")
+            captured["derived_identifier"] = identifier_input.text()
+
+            identifier_input.setText("com.acme.custom")
+            identifier_input.textEdited.emit("com.acme.custom")
+            name_input.setText("renamed_app")
+            captured["custom_identifier"] = identifier_input.text()
+            return QDialog.DialogCode.Accepted
+
+        with patch("ui.window.get_completed_installation", return_value=None), patch.object(
+            QDialog,
+            "exec",
+            fake_exec,
+        ):
+            window = MainWindow()
+            try:
+                selection = window._prompt_new_project()
+            finally:
+                window.close()
+
+        self.assertEqual(
+            captured["types"],
+            [
+                project_manager.FLUTTER_PROJECT_TYPE,
+                project_manager.ANDROID_PROJECT_TYPE,
+            ],
+        )
+        self.assertEqual(captured["flutter_name"], "my_flutter_app")
+        self.assertFalse(captured["flutter_identifier_visible"])
+        self.assertEqual(captured["android_name"], "my_android_app")
+        self.assertTrue(captured["android_identifier_visible"])
+        self.assertEqual(captured["android_identifier"], "com.example.my_android_app")
+        self.assertEqual(captured["derived_identifier"], "com.example.custom_app")
+        self.assertEqual(captured["custom_identifier"], "com.acme.custom")
+        self.assertEqual(
+            selection,
+            ("renamed_app", project_manager.ANDROID_PROJECT_TYPE, "com.acme.custom"),
+        )
 
     def test_installed_startup_shows_hub_instead_of_active_project(self):
         project = {

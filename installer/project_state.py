@@ -2,6 +2,17 @@ import json
 import os
 from pathlib import Path
 
+from installer.project_manager import (
+    ANDROID_PROJECT_TYPE,
+    FLUTTER_PROJECT_TYPE,
+    SUPPORTED_PROJECT_TYPES,
+    detect_project_platforms,
+    is_flutter_project,
+    is_native_android_project,
+    read_android_identifier,
+    validate_project_folder,
+)
+
 PROJECT_STATE_VERSION = 1
 PROJECT_STATE_DIRECTORY = "FlutterToolkit"
 PROJECT_STATE_FILENAME = "projects.json"
@@ -52,6 +63,15 @@ def _read_state() -> dict:
             or any(not isinstance(platform, str) for platform in project["platforms"])
         ):
             raise ValueError(f"Invalid project record in {state_path}.")
+
+        project_type = project.get("type", FLUTTER_PROJECT_TYPE)
+        if not isinstance(project_type, str) or project_type not in SUPPORTED_PROJECT_TYPES:
+            raise ValueError(f"Invalid project type in {state_path}.")
+        project["type"] = project_type
+
+        android_identifier = project.get("android_identifier")
+        if android_identifier is not None and not isinstance(android_identifier, str):
+            raise ValueError(f"Invalid Android application id in {state_path}.")
     if active_project is not None and active_project not in projects:
         raise ValueError(f"Active project is not present in {state_path}.")
     return state
@@ -67,22 +87,41 @@ def _write_state(state: dict):
     os.replace(temporary_path, state_path)
 
 
-def save_project(path: str | Path, platforms: list[str]) -> dict:
+def save_project(
+    path: str | Path,
+    platforms: list[str],
+    project_type: str | None = None,
+    android_identifier: str | None = None,
+) -> dict:
+    """Save a Flutter or native Android project and make it the active project."""
     project_path = Path(os.path.abspath(str(path)))
-    if not (project_path / "pubspec.yaml").is_file():
-        raise ValueError(f"Not a Flutter project: {project_path}")
+    resolved_type = validate_project_folder(project_path, project_type)
 
     project = {
         "name": project_path.name,
         "path": str(project_path),
-        "platforms": list(dict.fromkeys(platforms)),
+        "type": resolved_type,
+        "platforms": list(dict.fromkeys(platforms or detect_project_platforms(project_path))),
     }
+    if resolved_type == ANDROID_PROJECT_TYPE:
+        project["android_identifier"] = android_identifier or read_android_identifier(project_path)
+
     state = _read_state()
     key = _project_key(project_path)
     state["projects"][key] = project
     state["active_project"] = key
     _write_state(state)
     return project
+
+
+def is_project_available(project: dict) -> bool:
+    """Return True when the saved project folder still holds the expected files."""
+    project_path = Path(project.get("path", ""))
+    if not project_path.is_dir():
+        return False
+    if project.get("type", FLUTTER_PROJECT_TYPE) == ANDROID_PROJECT_TYPE:
+        return is_native_android_project(project_path)
+    return is_flutter_project(project_path)
 
 
 def get_active_project() -> dict | None:
@@ -92,8 +131,7 @@ def get_active_project() -> dict | None:
         return None
 
     project = state["projects"][active_key]
-    project_path = Path(project["path"])
-    if not project_path.is_dir() or not (project_path / "pubspec.yaml").is_file():
+    if not is_project_available(project):
         return None
     return project
 
