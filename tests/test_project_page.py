@@ -63,7 +63,7 @@ class TestProjectPage(unittest.TestCase):
         self.assertFalse(page.restart_button.isEnabled())
         self.assertTrue(page.back_button.isEnabled())
 
-    def test_native_android_projects_hide_flutter_only_controls(self):
+    def test_native_android_projects_offer_reload_but_hide_hot_restart(self):
         page = ProjectPage()
         page.set_project({
             "name": "sample_android",
@@ -74,7 +74,13 @@ class TestProjectPage(unittest.TestCase):
 
         self.assertTrue(page.run_button.isEnabled())
         self.assertTrue(page.open_button.isEnabled())
-        self.assertTrue(page.reload_button.isHidden())
+        self.assertFalse(page.reload_button.isHidden())
+        self.assertEqual(page.reload_button.text(), "Reload")
+        self.assertEqual(
+            page.reload_button.toolTip(),
+            "Rebuilds the APK and restarts the app on the emulator.",
+        )
+        self.assertFalse(page.reload_button.isEnabled())
         self.assertTrue(page.restart_button.isHidden())
         self.assertEqual(
             page.output.placeholderText(),
@@ -83,16 +89,56 @@ class TestProjectPage(unittest.TestCase):
 
         page.set_running(True, False)
         self.assertEqual(page.run_button.text(), "Stop Project")
+        self.assertFalse(page.reload_button.isEnabled())
 
         page.set_execution_status("building", "Building the APK with Gradle 9.5.0...")
         self.assertFalse(page._checklist_rows["build"][2].isHidden())
         self.assertEqual(page._checklist_rows["build"][1].text(), "Building the APK with Gradle")
+
+        page.set_running(True, True)
+        self.assertTrue(page.reload_button.isEnabled())
 
         page.set_execution_status("running", "Application running on emulator")
         self.assertEqual(page.status_label.text(), "Application running on emulator")
 
         page.set_running(False, False)
         self.assertEqual(page.run_button.text(), "Run Project")
+        self.assertFalse(page.reload_button.isEnabled())
+        page.deleteLater()
+
+    def test_android_reload_restarts_the_checklist_and_reports_progress(self):
+        page = ProjectPage()
+        page.set_project({
+            "name": "sample_android",
+            "path": r"D:\projects\sample_android",
+            "type": "android",
+            "platforms": ["android"],
+        })
+
+        page.set_execution_status("building", "Building the APK...")
+        page.set_execution_status("installing", "Installing the application...")
+        page.set_execution_status("launching", "Launching the application...")
+        page.set_execution_status("running", "Application running on emulator")
+        self.assertEqual(list(page._checklist_rows), ["build", "install", "launch"])
+
+        page.set_execution_status("reloading", "Reloading the Android app...")
+        self.assertEqual(list(page._checklist_rows), ["reload"])
+        marker, label, activity = page._checklist_rows["reload"]
+        self.assertEqual(label.text(), "Reloading the app on the emulator")
+        self.assertFalse(activity.isHidden())
+        self.assertIn("#2563EB", page.status_label.styleSheet())
+        self.assertEqual(page.status_label.text(), "Reloading the Android app...")
+
+        page.set_execution_status("building", "Building the APK with Gradle 9.5.0...")
+        self.assertEqual(list(page._checklist_rows), ["reload", "build"])
+        self.assertEqual(page.checklist_layout.count(), 2)
+        self.assertEqual(page._checklist_rows["reload"][0].text(), "✓")
+        self.assertFalse(page._checklist_rows["build"][2].isHidden())
+
+        page.set_execution_status("running", "Application reloaded on emulator")
+        self.assertEqual(page._checklist_rows["build"][0].text(), "✓")
+        self.assertIn("#15803D", page.status_label.styleSheet())
+        self.assertEqual(page.status_label.text(), "Application reloaded on emulator")
         page.deleteLater()
 
     def test_execution_status_shows_activity_and_failure_clearly(self):

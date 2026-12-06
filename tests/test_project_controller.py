@@ -127,7 +127,9 @@ class TestProjectController(unittest.TestCase):
             )
             self.assertIn("Rendered", "".join(output))
 
-    def test_android_projects_reject_hot_reload_and_resolve_the_launch_component(self):
+    def test_android_projects_resolve_the_launch_component_and_require_a_running_app_to_reload(
+        self,
+    ):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             parent = root / "parent"
@@ -149,6 +151,10 @@ class TestProjectController(unittest.TestCase):
 
             self.assertEqual(controller._project_path(), target)
             self.assertEqual(
+                controller._android_application_id(),
+                "com.example.sample_android",
+            )
+            self.assertEqual(
                 controller._android_launch_component(),
                 "com.example.sample_android/.MainActivity",
             )
@@ -167,10 +173,100 @@ class TestProjectController(unittest.TestCase):
             self.assertEqual(
                 messages,
                 [
-                    ("Hot reload is only available for Flutter projects.", False),
+                    ("Run the project before reloading it.", False),
                     ("Hot restart is only available for Flutter projects.", False),
                 ],
             )
+
+    def test_android_reload_force_stops_the_app_and_rebuilds_the_apk(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            parent = root / "parent"
+            parent.mkdir()
+
+            controller = ProjectController()
+            controller.set_installation({
+                "root_path": str(root),
+                "paths": {"android": str(root / "android-sdk")},
+            })
+            controller.create_project(parent, "sample_android", project_type="android")
+            target = parent / "sample_android"
+            controller.set_project({
+                "name": "sample_android",
+                "path": str(target),
+                "type": "android",
+                "platforms": ["android"],
+                "android_identifier": "com.example.sample_android",
+            })
+
+            statuses = []
+            states = []
+            adb_calls = []
+            builds = []
+            controller.run_status_changed.connect(
+                lambda phase, message: statuses.append((phase, message))
+            )
+            controller.run_state_changed.connect(
+                lambda running, can_reload: states.append((running, can_reload))
+            )
+            controller._run_requested = True
+            controller._android_serial = "emulator-5554"
+            controller._run_adb_command = lambda arguments, callback: (
+                adb_calls.append(list(arguments)),
+                callback("", 0, ""),
+            )
+            controller._start_android_build = builds.append
+
+            controller.reload_project()
+
+            controller.deleteLater()
+            QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+            self.app.processEvents()
+
+            self.assertEqual(
+                adb_calls,
+                [
+                    [
+                        "-s",
+                        "emulator-5554",
+                        "shell",
+                        "am",
+                        "force-stop",
+                        "com.example.sample_android",
+                    ]
+                ],
+            )
+            self.assertEqual(builds, ["emulator-5554"])
+            self.assertTrue(controller._android_reload_requested)
+            self.assertEqual(states, [(True, False)])
+            self.assertEqual(statuses, [("reloading", "Reloading the Android app...")])
+
+    def test_android_launch_after_reload_reports_the_reload_and_reenables_it(self):
+        controller = ProjectController()
+        states = []
+        statuses = []
+        controller.run_state_changed.connect(
+            lambda running, can_reload: states.append((running, can_reload))
+        )
+        controller.run_status_changed.connect(
+            lambda phase, message: statuses.append((phase, message))
+        )
+        controller._run_requested = True
+        controller._android_reload_requested = True
+
+        controller._handle_android_launch(
+            "Starting: Intent { cmp=com.example.sample_android/.MainActivity }",
+            0,
+            "",
+        )
+
+        controller.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        self.app.processEvents()
+
+        self.assertEqual(states, [(True, True)])
+        self.assertEqual(statuses, [("running", "Application reloaded on emulator")])
+        self.assertFalse(controller._android_reload_requested)
 
     def test_flutter_output_reports_execution_stages_and_summarizes_failures(self):
         controller = ProjectController()

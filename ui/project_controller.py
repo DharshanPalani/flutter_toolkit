@@ -51,6 +51,8 @@ class ProjectController(QObject):
         self._flutter_process = None
         self._android_build_process = None
         self._android_build_serial = None
+        self._android_serial = None
+        self._android_reload_requested = False
         self._emulator_process = None
         self._adb_process = None
         self._run_requested = False
@@ -238,6 +240,8 @@ class ProjectController(QObject):
         was_running = self._run_phase == "running"
         self._run_requested = False
         self._avd_selector = None
+        self._android_serial = None
+        self._android_reload_requested = False
         self.run_state_changed.emit(False, False)
         if was_running:
             self._set_run_status("stopped", "Android run session stopped.")
@@ -265,10 +269,7 @@ class ProjectController(QObject):
 
     def reload_project(self):
         if self._project_type() == ANDROID_PROJECT_TYPE:
-            self.status_changed.emit(
-                "Hot reload is only available for Flutter projects.",
-                False,
-            )
+            self._reload_android_project()
             return
         process = self._flutter_process
         if process is None or process.state() == QProcess.ProcessState.NotRunning:
@@ -276,6 +277,61 @@ class ProjectController(QObject):
             return
         process.write(b"r\n")
         self._set_run_status("reloading", "Applying hot reload...")
+
+    def _reload_android_project(self):
+        """Stop the running app, rebuild the APK, and relaunch it."""
+        if not self._run_requested or not self._android_serial:
+            self.status_changed.emit("Run the project before reloading it.", False)
+            return
+        if (
+            self._android_build_process
+            and self._android_build_process.state() != QProcess.ProcessState.NotRunning
+        ):
+            self.status_changed.emit(
+                "The app is still building; wait for the build to finish before reloading.",
+                False,
+            )
+            return
+        if self._adb_process and self._adb_process.state() != QProcess.ProcessState.NotRunning:
+            self.status_changed.emit(
+                "The emulator is busy; wait for the current action to finish before reloading.",
+                False,
+            )
+            return
+
+        try:
+            application_id = self._android_application_id()
+        except (OSError, RuntimeError, ValueError) as error:
+            self._fail_run(str(error))
+            return
+
+        serial = self._android_serial
+        self._android_reload_requested = True
+        self.run_state_changed.emit(True, False)
+        self._set_run_status("reloading", "Reloading the Android app...")
+        self._run_adb_command(
+            ["-s", serial, "shell", "am", "force-stop", application_id],
+            lambda output, exit_code, error: self._continue_android_reload(
+                serial, output, exit_code, error
+            ),
+        )
+
+    def _continue_android_reload(
+        self, serial: str, output: str, exit_code: int, error: str
+    ):
+        """Rebuild and reinstall the app once the running instance was stopped."""
+        if not self._run_requested:
+            return
+        if exit_code != 0:
+            self._append_run_detail(
+                error
+                or self._first_line(output)
+                or f"Stopping the running app failed (exit code {exit_code})."
+            )
+        try:
+            self._start_android_build(serial)
+        except (OSError, RuntimeError, ValueError) as build_error:
+            self._fail_run(str(build_error))
 
     def restart_project(self):
         if self._project_type() == ANDROID_PROJECT_TYPE:
@@ -615,6 +671,7 @@ class ProjectController(QObject):
 
         self._android_build_process = process
         self._android_build_serial = serial
+        self._android_serial = serial
         self.run_state_changed.emit(True, False)
         self._set_run_status(
             "building",
@@ -710,9 +767,17 @@ class ProjectController(QObject):
                 or f"Launching the application failed (exit code {exit_code})."
             )
             return
-        self._set_run_status("running", "Application running on emulator")
+        reloaded = self._android_reload_requested
+        self._android_reload_requested = False
+        self.run_state_changed.emit(True, True)
+        self._set_run_status(
+            "running",
+            "Application reloaded on emulator"
+            if reloaded
+            else "Application running on emulator",
+        )
 
-    def _android_launch_component(self) -> str:
+    def _android_application_id(self) -> str:
         identifier = (self.project or {}).get("android_identifier")
         if not identifier:
             identifier = read_android_identifier(self._project_path())
@@ -720,7 +785,10 @@ class ProjectController(QObject):
             raise RuntimeError(
                 "The Android application id could not be determined for this project."
             )
-        return launch_component(identifier)
+        return identifier
+
+    def _android_launch_component(self) -> str:
+        return launch_component(self._android_application_id())
 
     @staticmethod
     def _first_line(output: str) -> str:
@@ -735,6 +803,8 @@ class ProjectController(QObject):
         self._poll_timer.stop()
         self._run_requested = False
         self._avd_selector = None
+        self._android_serial = None
+        self._android_reload_requested = False
         if self._adb_process and self._adb_process.state() != QProcess.ProcessState.NotRunning:
             self._adb_process.kill()
         if (
@@ -759,6 +829,8 @@ class ProjectController(QObject):
             return "Failed to launch application"
         if phase == "checking_flutter":
             return "Failed to start Flutter"
+        if phase == "reloading":
+            return "Reload failed"
         return "Failed to run project"
 
     def _set_run_status(self, phase: str, message: str):

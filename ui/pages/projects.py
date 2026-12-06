@@ -132,8 +132,10 @@ class ProjectPage(QWidget):
         self.run_button.setObjectName("runProjectButton")
         self.reload_button = QPushButton("Reload")
         self.reload_button.setObjectName("workspaceSecondaryButton")
+        self.reload_button.setToolTip("Applies a hot reload to the running Flutter app.")
         self.restart_button = QPushButton("Hot Restart")
         self.restart_button.setObjectName("workspaceSecondaryButton")
+        self.restart_button.setToolTip("Restarts the running Flutter app.")
         for button in (
             self.open_button,
             self.run_button,
@@ -230,6 +232,9 @@ class ProjectPage(QWidget):
             self.open_button.setEnabled(False)
             self.run_button.setEnabled(False)
             self.reload_button.show()
+            self.reload_button.setToolTip(
+                "Applies a hot reload to the running Flutter app."
+            )
             self.restart_button.show()
             return
 
@@ -250,7 +255,12 @@ class ProjectPage(QWidget):
             if is_android
             else "Flutter command output will appear here."
         )
-        self.reload_button.setVisible(not is_android)
+        self.reload_button.setVisible(True)
+        self.reload_button.setToolTip(
+            "Rebuilds the APK and restarts the app on the emulator."
+            if is_android
+            else "Applies a hot reload to the running Flutter app."
+        )
         self.restart_button.setVisible(not is_android)
         self.set_execution_status("idle", "Ready to run")
         self.open_button.setEnabled(True)
@@ -338,6 +348,7 @@ class ProjectPage(QWidget):
         }
         if self._project_type == "android":
             steps["building"] = ("build", "Building the APK with Gradle")
+            steps["reloading"] = ("reload", "Reloading the app on the emulator")
             steps["stopping"] = ("stop", "Stopping run session")
         else:
             steps["checking_flutter"] = ("flutter", "Preparing Flutter app")
@@ -348,6 +359,10 @@ class ProjectPage(QWidget):
 
     def _update_checklist(self, phase: str):
         steps = self._checklist_steps()
+
+        if phase == "reloading" and self._project_type == "android":
+            # Reloading re-runs the build, install, and launch steps from scratch.
+            self._clear_checklist()
 
         if phase == "idle" or phase == "checking_device":
             self._clear_checklist()
