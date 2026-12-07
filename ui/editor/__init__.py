@@ -14,8 +14,12 @@ XML layout designer) can be added without touching the file-open/save flow:
 * :mod:`ui.editor.file_icons` – the explorer's vector icon set.
 * :mod:`ui.editor.tab` – one open file (document + views).
 * :mod:`ui.editor.tab_bar` – the editor's tab strip.
+* :mod:`ui.editor.mode_switch` – the Design / Code switch in the toolbar.
 * :mod:`ui.editor.panel` – the bottom panel (problems, output, run, build).
 * :mod:`ui.editor.palette` – colours shared by the self-painted widgets.
+
+The visual layout designer lives in :mod:`ui.designer`; the tab mounts it as the
+Design mode of Android layout XML files.
 """
 
 from ui.editor.code_editor import CodeEditor

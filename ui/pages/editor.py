@@ -24,6 +24,8 @@ from PySide6.QtWidgets import (
 )
 
 from ui.editor.file_tree import ProjectFileTree
+from ui.editor.file_types import MODE_CODE
+from ui.editor.mode_switch import ModeSwitch
 from ui.editor.panel import TAB_TERMINAL, EditorPanel
 from ui.editor.tab import FileEditorTab
 from ui.editor.tab_bar import EditorTabBar
@@ -115,23 +117,6 @@ _EDITOR_STYLE = """
         selection-color: #242424;
         font-family: Consolas;
         font-size: 12px;
-    }
-    QWidget#editorModeRow {
-        background-color: #F8F8F8;
-        border-bottom: 1px solid #E5E5E5;
-    }
-    QLabel#editorModeLabel {
-        color: #8C8C8C;
-        font-size: 11px;
-    }
-    QComboBox#editorModeSelector {
-        background-color: #FFFFFF;
-        color: #242424;
-        border: 1px solid #E5E5E5;
-        border-radius: 3px;
-        padding: 1px 6px;
-        font-size: 11px;
-        min-height: 18px;
     }
     QWidget#editorStatusBar {
         background-color: #F8F8F8;
@@ -278,6 +263,16 @@ class EditorPage(QWidget):
         toolbar_layout.addWidget(self.project_label)
 
         toolbar_layout.addStretch(1)
+
+        # Only layout XML files have a second editing mode, so the switch hides
+        # itself for every other file and leaves the toolbar unchanged.
+        self.mode_switch = ModeSwitch()
+        self.mode_switch.setToolTip(
+            "Switch between the visual designer and the code editor"
+        )
+        self.mode_switch.setVisible(False)
+        self.mode_switch.mode_changed.connect(self._on_mode_requested)
+        toolbar_layout.addWidget(self.mode_switch)
 
         self.run_button = QPushButton("Run")
         self.run_button.setObjectName("editorPrimaryButton")
@@ -506,6 +501,7 @@ class EditorPage(QWidget):
             lambda _modified, tab=tab: self._on_tab_modified(tab)
         )
         tab.cursor_position_changed.connect(self._update_status)
+        tab.mode_changed.connect(self._on_tab_mode_changed)
         self.tabs.setCurrentWidget(tab)
         tab.focus_editor()
         self._set_notice(f"Opened {tab.file_name}.", True)
@@ -590,12 +586,42 @@ class EditorPage(QWidget):
             return
         tab.show_find(replace)
 
+    # Editing modes
+
+    def set_mode(self, mode_id: str) -> None:
+        """Switch the current file to ``mode_id`` (Design or Code)."""
+        tab = self.current_tab()
+        if tab is None:
+            return
+        tab.set_mode(mode_id)
+
+    def _on_mode_requested(self, mode_id: str) -> None:
+        tab = self.current_tab()
+        if tab is not None:
+            tab.set_mode(mode_id)
+
+    def _on_tab_mode_changed(self, _mode_id: str) -> None:
+        tab = self.current_tab()
+        if tab is not None:
+            self.mode_switch.set_mode(tab.mode_id)
+        self._update_status()
+
+    def _sync_mode_switch(self, tab: FileEditorTab | None) -> None:
+        """Show the toolbar switch only for files with more than one mode."""
+        if tab is None or len(tab.modes) < 2:
+            self.mode_switch.setVisible(False)
+            return
+        self.mode_switch.set_modes(tab.modes)
+        self.mode_switch.set_mode(tab.mode_id)
+        self.mode_switch.setVisible(True)
+
     # Status, theme and panel
 
     def refresh_theme(self, dark: bool) -> None:
         self._dark = dark
         self.file_tree.refresh_theme(dark)
         self.tab_bar.refresh_theme(dark)
+        self.mode_switch.refresh_theme(dark)
         self.panel.refresh_theme(dark)
         for tab in self.open_tabs():
             tab.refresh_theme(dark)
@@ -668,6 +694,7 @@ class EditorPage(QWidget):
 
     def _update_status(self) -> None:
         tab = self.current_tab()
+        self._sync_mode_switch(tab)
         if tab is None:
             self._content_stack.setCurrentWidget(self.empty_hint)
             self.file_status_label.setText("No file open")
@@ -677,7 +704,10 @@ class EditorPage(QWidget):
         self.file_status_label.setText(
             f"{tab.file_name}  ·  {tab.language.label}  ·  {tab.document.newline_label}"
         )
-        self.position_label.setText(tab.cursor_summary())
+        # In Design mode there is no text cursor to report.
+        self.position_label.setText(
+            tab.cursor_summary() if tab.mode_id == MODE_CODE else ""
+        )
 
     def _on_current_tab_changed(self, _index: int) -> None:
         self._update_status()

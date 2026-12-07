@@ -121,7 +121,7 @@ class TestFileTypes(unittest.TestCase):
         self.assertFalse(is_editable_path("app/build/outputs/app.apk"))
         self.assertFalse(is_editable_path("assets/logo.png"))
 
-    def test_android_layouts_are_recognised_and_offer_a_design_mode(self):
+    def test_android_layouts_are_recognised_and_open_in_design(self):
         layout = Path("app") / "src" / "main" / "res" / "layout" / "activity_main.xml"
         values = Path("app") / "src" / "main" / "res" / "values" / "strings.xml"
 
@@ -130,10 +130,10 @@ class TestFileTypes(unittest.TestCase):
         self.assertFalse(is_xml_layout("activity_main.java"))
 
         modes = editor_modes_for_path(layout)
-        self.assertEqual([mode.id for mode in modes], [MODE_CODE, MODE_DESIGN])
-        self.assertTrue(modes[0].available)
-        self.assertFalse(modes[1].available)
-        self.assertIn("coming soon", modes[1].description.lower())
+        self.assertEqual([mode.id for mode in modes], [MODE_DESIGN, MODE_CODE])
+        self.assertTrue(all(mode.available for mode in modes))
+        self.assertEqual(modes[0].label, "Design")
+        self.assertEqual(modes[1].label, "Code")
 
     def test_other_files_only_expose_the_code_mode(self):
         modes = editor_modes_for_path("MainActivity.java")
@@ -388,7 +388,7 @@ class TestFileEditorTab(EditorTestCase):
             "class MainActivity { int x = 1; }\n",
         )
 
-    def test_xml_layout_tab_exposes_a_disabled_design_mode(self):
+    def test_xml_layout_tab_opens_in_design_mode(self):
         path = _write(
             self.root / "res" / "layout" / "activity_main.xml",
             "<LinearLayout />\n",
@@ -396,17 +396,46 @@ class TestFileEditorTab(EditorTestCase):
         tab = FileEditorTab(path)
         self.addCleanup(tab.deleteLater)
 
-        self.assertEqual([mode.id for mode in tab.modes], [MODE_CODE, MODE_DESIGN])
-        self.assertEqual(tab.mode_selector.count(), 2)
-        self.assertEqual(tab.mode_selector.currentData(), MODE_CODE)
-        self.assertFalse(tab._mode_row.isHidden())
+        self.assertEqual([mode.id for mode in tab.modes], [MODE_DESIGN, MODE_CODE])
+        self.assertEqual(tab.mode_id, MODE_DESIGN)
+        self.assertIsNotNone(tab.design)
+        self.assertIs(tab._view_stack.currentWidget(), tab.design)
+        self.assertEqual(tab.design.file_name, "activity_main.xml")
+        self.assertEqual(tab.design.mode_id, MODE_DESIGN)
 
-        design_item = tab.mode_selector.model().item(1)
-        self.assertFalse(design_item.isEnabled())
-        self.assertIn(
-            "coming soon",
-            tab.mode_selector.itemData(1, Qt.ItemDataRole.ToolTipRole).lower(),
+    def test_tab_switches_between_design_and_code(self):
+        path = _write(
+            self.root / "res" / "layout" / "activity_main.xml",
+            "<LinearLayout />\n",
         )
+        tab = FileEditorTab(path)
+        self.addCleanup(tab.deleteLater)
+        changes = []
+        tab.mode_changed.connect(changes.append)
+
+        self.assertEqual(tab.mode_views[MODE_DESIGN], tab.design)
+        tab.set_mode(MODE_CODE)
+
+        self.assertEqual(tab.mode_id, MODE_CODE)
+        self.assertIs(tab._view_stack.currentWidget(), tab.editor)
+        self.assertEqual(tab.design.mode_id, MODE_CODE)
+        self.assertEqual(changes, [MODE_CODE])
+
+        tab.set_mode(MODE_CODE)
+        self.assertEqual(changes, [MODE_CODE])
+
+        # The designer's own header switch reports the same mode back.
+        tab.set_mode(MODE_DESIGN)
+        self.assertEqual(changes, [MODE_CODE, MODE_DESIGN])
+
+    def test_java_tabs_only_have_the_code_view(self):
+        path = _write(self.root / "MainActivity.java", "class A {}\n")
+        tab = FileEditorTab(path)
+        self.addCleanup(tab.deleteLater)
+
+        self.assertIsNone(tab.design)
+        self.assertEqual(list(tab.mode_views), [MODE_CODE])
+        self.assertFalse(tab.has_mode(MODE_DESIGN))
 
     def test_find_bar_is_hidden_until_requested(self):
         path = _write(self.root / "build.gradle", "plugins {}\n")
@@ -476,6 +505,43 @@ class TestEditorPage(EditorTestCase):
 
         self.assertIs(again, tab)
         self.assertEqual(page.tab_count(), 1)
+
+    def test_layout_switch_appears_in_the_toolbar_and_swaps_the_views(self):
+        layout = _write(
+            self.root / "app" / "src" / "main" / "res" / "layout" / "activity_main.xml",
+            "<LinearLayout />\n",
+        )
+        page = self._make_page()
+        self.assertTrue(page.mode_switch.isHidden())
+
+        tab = page.open_file(str(layout))
+
+        self.assertFalse(page.mode_switch.isHidden())
+        self.assertEqual(
+            [mode.id for mode in page.mode_switch.modes],
+            [MODE_DESIGN, MODE_CODE],
+        )
+        self.assertEqual(page.mode_switch.mode_id, MODE_DESIGN)
+        self.assertEqual(page.position_label.text(), "")
+
+        # Picking Code in the toolbar swaps the tab over to the text editor.
+        page.mode_switch.activate_index(1)
+        self.assertEqual(tab.mode_id, MODE_CODE)
+        self.assertIs(tab._view_stack.currentWidget(), tab.editor)
+        self.assertEqual(page.position_label.text(), "Ln 1, Col 1")
+
+        # Picking Design in the designer header updates the toolbar again.
+        tab.design.mode_switch.activate_index(0)
+        self.assertEqual(tab.mode_id, MODE_DESIGN)
+        self.assertEqual(page.mode_switch.mode_id, MODE_DESIGN)
+
+    def test_the_switch_stays_hidden_for_files_with_one_mode(self):
+        java = _write(self.root / "app" / "MainActivity.java", "class A {}\n")
+        page = self._make_page()
+
+        page.open_file(str(java))
+
+        self.assertTrue(page.mode_switch.isHidden())
 
     def test_files_outside_the_project_are_rejected(self):
         page = self._make_page()

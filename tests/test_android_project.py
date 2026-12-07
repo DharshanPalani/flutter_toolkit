@@ -27,6 +27,7 @@ from installer.android_project import (
     wrapper_jar_sha256,
 )
 from installer.env_manager import resolve_install_paths
+from ui.editor.file_types import MODE_CODE, MODE_DESIGN, editor_modes_for_path
 
 
 class TestAndroidJavaTemplate(unittest.TestCase):
@@ -71,6 +72,44 @@ class TestAndroidJavaTemplate(unittest.TestCase):
         self.assertIn("compileSdk = {{COMPILE_SDK}}", app_build)
         self.assertIn("JavaVersion.VERSION_17", app_build)
 
+    def test_template_ships_the_activity_layout_opened_by_design_mode(self):
+        layout = (
+            TEMPLATE_ROOT
+            / "app"
+            / "src"
+            / "main"
+            / "res"
+            / "layout"
+            / "activity_main.xml"
+        )
+
+        self.assertTrue(
+            layout.is_file(),
+            "The bundled Android template is missing res/layout/activity_main.xml; "
+            "without it no generated project has a layout to open in Design mode.",
+        )
+        content = layout.read_text(encoding="utf-8")
+        self.assertIn('android:text="@string/app_greeting"', content)
+        self.assertNotIn("{{", content)
+
+        # Design mode is only offered for res/layout* XML files, so the template
+        # has to keep the layout under exactly that resource folder.
+        self.assertEqual(
+            [mode.id for mode in editor_modes_for_path(layout)],
+            [MODE_DESIGN, MODE_CODE],
+        )
+
+        main_activity = (
+            TEMPLATE_ROOT
+            / "app"
+            / "src"
+            / "main"
+            / "java"
+            / "{{PACKAGE_PATH}}"
+            / "MainActivity.java"
+        ).read_text(encoding="utf-8")
+        self.assertIn("setContentView(R.layout.activity_main);", main_activity)
+
 
 class TestAndroidProjectRendering(unittest.TestCase):
     def _render(self, target: Path, **kwargs) -> dict:
@@ -104,6 +143,16 @@ class TestAndroidProjectRendering(unittest.TestCase):
 
             strings = target / "app" / "src" / "main" / "res" / "values" / "strings.xml"
             self.assertIn("sample_app", strings.read_text(encoding="utf-8"))
+
+            layout = (
+                target / "app" / "src" / "main" / "res" / "layout" / "activity_main.xml"
+            )
+            self.assertTrue(layout.is_file())
+            self.assertIn("@string/app_greeting", layout.read_text(encoding="utf-8"))
+            self.assertEqual(
+                [mode.id for mode in editor_modes_for_path(layout)],
+                [MODE_DESIGN, MODE_CODE],
+            )
 
             settings = (target / "settings.gradle.kts").read_text(encoding="utf-8")
             self.assertIn('rootProject.name = "sample_app"', settings)

@@ -2,20 +2,19 @@
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
-    QComboBox,
-    QHBoxLayout,
-    QLabel,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
 
+from ui.designer.layout_designer import LayoutDesigner
 from ui.editor.code_editor import CodeEditor
 from ui.editor.document import FileDocument
 from ui.editor.file_types import (
     MODE_CODE,
+    MODE_DESIGN,
     LanguageSpec,
     editor_modes_for_path,
     language_for_path,
@@ -26,13 +25,14 @@ from ui.editor.find_bar import FindReplaceBar
 class FileEditorTab(QWidget):
     """Hosts the editing views of one file.
 
-    Only the Code view exists today. Keeping the views in a
-    :class:`QStackedWidget` with a mode selector means a future Design view for
-    XML layouts can be added without changing how tabs are opened or saved.
+    Code mode is the text editor. Android layout XML files also get a Design
+    mode backed by :class:`~ui.designer.layout_designer.LayoutDesigner`, and
+    that is the mode those files open in.
     """
 
     modified_changed = Signal(bool)
     cursor_position_changed = Signal()
+    mode_changed = Signal(str)
 
     def __init__(self, path: str | Path, dark: bool = False, parent=None):
         super().__init__(parent)
@@ -41,34 +41,24 @@ class FileEditorTab(QWidget):
         self.modes = editor_modes_for_path(self.document.path)
         self._dark = dark
         self._mode_views: dict[str, QWidget] = {}
-        self._mode_id = MODE_CODE
+        self._mode_id = self.modes[0].id
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
-
-        self._mode_row = QWidget()
-        self._mode_row.setObjectName("editorModeRow")
-        mode_layout = QHBoxLayout(self._mode_row)
-        mode_layout.setContentsMargins(8, 4, 8, 4)
-        mode_layout.setSpacing(6)
-        mode_label = QLabel("Mode")
-        mode_label.setObjectName("editorModeLabel")
-        mode_layout.addWidget(mode_label)
-        self.mode_selector = QComboBox()
-        self.mode_selector.setObjectName("editorModeSelector")
-        self._populate_modes()
-        self.mode_selector.currentIndexChanged.connect(self._on_mode_selected)
-        mode_layout.addWidget(self.mode_selector)
-        mode_layout.addStretch(1)
-        layout.addWidget(self._mode_row)
-        self._mode_row.setVisible(len(self.modes) > 1)
 
         self._view_stack = QStackedWidget()
         self.editor = CodeEditor(self.language, dark)
         self.editor.setPlainText(self.document.text)
         self.editor.document().setModified(False)
         self._register_view(MODE_CODE, self.editor)
+
+        self.design: LayoutDesigner | None = None
+        if any(mode.id == MODE_DESIGN for mode in self.modes):
+            self.design = LayoutDesigner(self.document.path, dark)
+            self.design.mode_requested.connect(self.set_mode)
+            self._register_view(MODE_DESIGN, self.design)
+
         layout.addWidget(self._view_stack, 1)
 
         self.find_bar = FindReplaceBar()
@@ -77,25 +67,20 @@ class FileEditorTab(QWidget):
 
         self.editor.document().modificationChanged.connect(self._on_modified_changed)
         self.editor.cursorPositionChanged.connect(self.cursor_position_changed)
-
-    def _populate_modes(self) -> None:
-        for mode in self.modes:
-            self.mode_selector.addItem(mode.label, mode.id)
-            index = self.mode_selector.count() - 1
-            if not mode.available:
-                model_item = self.mode_selector.model().item(index)
-                if model_item is not None:
-                    model_item.setEnabled(False)
-                self.mode_selector.setItemData(
-                    index,
-                    mode.description or "Coming soon",
-                    Qt.ItemDataRole.ToolTipRole,
-                )
-        self.mode_selector.setCurrentIndex(0)
+        self._show_view(self._mode_id)
 
     def _register_view(self, mode_id: str, widget: QWidget) -> None:
         self._mode_views[mode_id] = widget
         self._view_stack.addWidget(widget)
+
+    def _show_view(self, mode_id: str) -> None:
+        view = self._mode_views.get(mode_id)
+        if view is None:
+            return
+        self._mode_id = mode_id
+        self._view_stack.setCurrentWidget(view)
+        if self.design is not None:
+            self.design.set_mode(mode_id)
 
     # Identity and state
 
@@ -111,6 +96,11 @@ class FileEditorTab(QWidget):
     def mode_id(self) -> str:
         return self._mode_id
 
+    @property
+    def mode_views(self) -> dict[str, QWidget]:
+        """The widgets backing each mode, keyed by mode id."""
+        return dict(self._mode_views)
+
     def is_modified(self) -> bool:
         return self.editor.document().isModified()
 
@@ -125,6 +115,19 @@ class FileEditorTab(QWidget):
         cursor = self.editor.textCursor()
         return f"Ln {cursor.blockNumber() + 1}, Col {cursor.positionInBlock() + 1}"
 
+    # Modes
+
+    def set_mode(self, mode_id: str) -> None:
+        """Switch this file between its views, e.g. Design and Code."""
+        if mode_id == self._mode_id or mode_id not in self._mode_views:
+            return
+        self._show_view(mode_id)
+        self.mode_changed.emit(mode_id)
+        self.cursor_position_changed.emit()
+
+    def has_mode(self, mode_id: str) -> bool:
+        return mode_id in self._mode_views
+
     # Actions
 
     def save(self) -> None:
@@ -134,31 +137,21 @@ class FileEditorTab(QWidget):
     def refresh_theme(self, dark: bool) -> None:
         self._dark = dark
         self.editor.refresh_theme(dark)
+        if self.design is not None:
+            self.design.refresh_theme(dark)
 
     def focus_editor(self) -> None:
-        self.editor.setFocus()
+        if self._mode_id == MODE_CODE:
+            self.editor.setFocus()
+        elif self.design is not None:
+            self.design.palette.list.setFocus()
 
     def show_find(self, replace: bool = False) -> None:
+        # Searching is a text operation, so it always lands in the code view.
+        self.set_mode(MODE_CODE)
         self.find_bar.open_for(replace)
 
     def _on_modified_changed(self, modified: bool) -> None:
         self.document.modified = modified
         self.modified_changed.emit(modified)
 
-    def _on_mode_selected(self, _index: int) -> None:
-        mode_id = self.mode_selector.currentData()
-        if mode_id is None or mode_id == self._mode_id:
-            return
-        view = self._mode_views.get(mode_id)
-        if view is None:
-            self._sync_mode_selector()
-            return
-        self._mode_id = mode_id
-        self._view_stack.setCurrentWidget(view)
-
-    def _sync_mode_selector(self) -> None:
-        index = self.mode_selector.findData(self._mode_id)
-        if index >= 0:
-            self.mode_selector.blockSignals(True)
-            self.mode_selector.setCurrentIndex(index)
-            self.mode_selector.blockSignals(False)

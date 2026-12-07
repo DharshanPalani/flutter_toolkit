@@ -5,9 +5,9 @@ widgets never need per-format branches:
 
 * :func:`language_for_path` selects the syntax rules used for highlighting and
   autocomplete.
-* :func:`editor_modes_for_path` lists the editing modes a file supports. XML
-  layout files already advertise a future ``design`` mode so a visual layout
-  designer can be attached later without changing the file-opening code.
+* :func:`editor_modes_for_path` lists the editing modes a file supports. Android
+  layout XML files open in the visual Design mode; every other file only has the
+  Code mode.
 """
 
 from dataclasses import dataclass
@@ -104,8 +104,7 @@ _CODE_MODE = EditorMode(MODE_CODE, "Code")
 _DESIGN_MODE = EditorMode(
     MODE_DESIGN,
     "Design",
-    available=False,
-    description="Visual layout designer (coming soon)",
+    description="Visual layout designer",
 )
 
 
@@ -138,13 +137,12 @@ def is_xml_layout(path: str | Path) -> bool:
 
 
 def editor_modes_for_path(path: str | Path) -> tuple[EditorMode, ...]:
-    """Return the editing modes a file supports, Code always coming first.
+    """Return the editing modes a file supports, the default mode first.
 
-    XML layouts also list the Design mode. It is marked unavailable until the
-    visual layout designer is implemented, which lets the tab show the future
-    entry without pretending the feature exists.
+    Android layout XML files list Design first because that is how they open:
+    the tab drops straight into the visual designer and Code is one click away.
+    All other files only offer Code.
     """
-    modes = [_CODE_MODE]
     if is_xml_layout(path):
-        modes.append(_DESIGN_MODE)
-    return tuple(modes)
+        return (_DESIGN_MODE, _CODE_MODE)
+    return (_CODE_MODE,)
