@@ -12,12 +12,17 @@ _DARK_BACKGROUNDS = {
     "#FFFFFF": "#1F1F23",
     "#F9FAFB": "#27272A",
     "#F8FAFC": "#202024",
+    "#F8F8F8": "#181818",
     "#F3F4F6": "#2A2A30",
     "#EFF6FF": "#202B3C",
     "#EAF2FF": "#24364F",
     "#E8F1FF": "#27384E",
+    "#E4EAF3": "#2A3240",
+    "#ECECEC": "#242428",
     "#DBEAFE": "#2D4260",
     "#E5E7EB": "#3F3F46",
+    "#C8C8C8": "#4A4A50",
+    "#B0B0B0": "#5A5A62",
 }
 _DARK_TEXT = {
     "#171717": "#E4E4E7",
@@ -35,6 +40,8 @@ _DARK_TEXT = {
     "#77756F": "#A1A1AA",
     "#8A8983": "#A1A1AA",
     "#A3A3A3": "#A1A1AA",
+    "#616161": "#A1A1AA",
+    "#8C8C8C": "#71717A",
     "#E5E7EB": "#3F3F46",
     "#2563EB": "#60A5FA",
     "#1D4ED8": "#93C5FD",
@@ -49,6 +56,7 @@ _DARK_BORDERS = {
     "#BFDBFE": "#3D4D66",
     "#D4D4D4": "#52525B",
     "#D1D5DB": "#52525B",
+    "#E5E5E5": "#2E2E32",
     "#E5E7EB": "#3F3F46",
     "#F3F4F6": "#3F3F46",
     "#9CA3AF": "#71717A",
@@ -67,14 +75,15 @@ def current_theme() -> str:
 
 
 def load_theme() -> str:
+    """Return the saved appearance, defaulting to the dark workspace theme."""
     from PySide6.QtCore import QSettings
 
     value = QSettings("DharshanPalani", "FlutterToolkit").value(
         "appearance/theme",
-        LIGHT_THEME,
+        DARK_THEME,
         type=str,
     )
-    return value if value in (LIGHT_THEME, DARK_THEME) else LIGHT_THEME
+    return value if value in (LIGHT_THEME, DARK_THEME) else DARK_THEME
 
 
 def save_theme(theme: str) -> None:

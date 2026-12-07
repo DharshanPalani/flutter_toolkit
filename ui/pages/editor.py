@@ -1,4 +1,10 @@
-"""The editor workspace: project explorer, file tabs and editor toolbars."""
+"""The editor workspace: project explorer, file tabs and the bottom panel.
+
+Layout follows the proportions of a desktop IDE: a quiet header, an explorer on
+the left, the tabbed code area on the right and one dockable panel underneath
+that holds problems, output, the run session and build progress. The panel is
+hidden until it is needed so the code area keeps the full height.
+"""
 
 import os
 from pathlib import Path
@@ -18,7 +24,9 @@ from PySide6.QtWidgets import (
 )
 
 from ui.editor.file_tree import ProjectFileTree
+from ui.editor.panel import TAB_TERMINAL, EditorPanel
 from ui.editor.tab import FileEditorTab
+from ui.editor.tab_bar import EditorTabBar
 from ui.theme import DARK_THEME, current_theme, set_widget_stylesheet
 
 _EDITOR_STYLE = """
@@ -26,37 +34,41 @@ _EDITOR_STYLE = """
         background-color: #FFFFFF;
         color: #242424;
     }
+    QWidget#editorWorkspace QLabel {
+        background-color: transparent;
+    }
     QWidget#editorToolbar {
-        background-color: #EFF6FF;
-        border-bottom: 1px solid #DBEAFE;
+        background-color: #F8F8F8;
+        border-bottom: 1px solid #E5E5E5;
     }
     QPushButton#editorToolButton {
-        background-color: #FFFFFF;
+        background-color: transparent;
         color: #343434;
-        border: 1px solid #BFDBFE;
-        border-radius: 4px;
-        padding: 0 10px;
+        border: 1px solid transparent;
+        border-radius: 3px;
+        padding: 0 8px;
         font-size: 12px;
-        font-weight: 500;
-        min-height: 28px;
+        min-height: 24px;
     }
     QPushButton#editorToolButton:hover {
-        background-color: #DBEAFE;
+        background-color: #ECECEC;
+        border-color: #E5E5E5;
+    }
+    QPushButton#editorToolButton:pressed {
+        background-color: #E4EAF3;
     }
     QPushButton#editorToolButton:disabled {
-        color: #A3A3A3;
-        border-color: #E5E7EB;
-        background-color: #F8FAFC;
+        color: #8C8C8C;
     }
     QPushButton#editorPrimaryButton {
         background-color: #2563EB;
         color: #FFFFFF;
-        border: 1px solid #2563EB;
-        border-radius: 4px;
-        padding: 0 12px;
+        border: none;
+        border-radius: 3px;
+        padding: 0 14px;
         font-size: 12px;
         font-weight: 600;
-        min-height: 28px;
+        min-height: 24px;
     }
     QPushButton#editorPrimaryButton:hover {
         background-color: #1D4ED8;
@@ -64,110 +76,130 @@ _EDITOR_STYLE = """
     QPushButton#editorPrimaryButton:disabled {
         background-color: #93B4F5;
         color: #FFFFFF;
-        border-color: #93B4F5;
     }
     QLabel#editorProjectLabel {
-        color: #282828;
-        font-size: 13px;
-        font-weight: 650;
+        color: #242424;
+        font-size: 12px;
+        font-weight: 600;
     }
     QWidget#editorExplorer {
-        background-color: #F8FAFC;
-        border-right: 1px solid #DBEAFE;
+        background-color: #F8F8F8;
+        border-right: 1px solid #E5E5E5;
     }
     QLabel#editorExplorerHeading {
-        color: #77756F;
+        color: #8C8C8C;
         font-size: 10px;
-        font-weight: 700;
-        letter-spacing: 1px;
+        font-weight: 600;
+    }
+    QWidget#editorExplorerHeader {
+        background-color: transparent;
     }
     QTreeWidget#projectTree {
         background-color: transparent;
         border: none;
         outline: none;
-        color: #343434;
-        font-size: 12px;
-    }
-    QTreeWidget#projectTree::item {
-        padding: 3px 2px;
-        border-radius: 4px;
-    }
-    QTreeWidget#projectTree::item:hover {
-        background-color: #EFF6FF;
-    }
-    QTreeWidget#projectTree::item:selected {
-        background-color: #DBEAFE;
-        color: #242424;
     }
     QTabWidget#editorTabs::pane {
         border: none;
-        border-top: 1px solid #DBEAFE;
         background-color: #FFFFFF;
     }
-    QTabWidget#editorTabs QTabBar::tab {
-        background-color: #F3F4F6;
-        color: #525252;
-        border: 1px solid #E5E7EB;
-        border-bottom: none;
-        border-top-left-radius: 4px;
-        border-top-right-radius: 4px;
-        padding: 5px 10px;
-        margin-right: 2px;
+    QLabel#editorEmptyHint {
+        color: #8C8C8C;
+        font-size: 12px;
+        background-color: #FFFFFF;
+    }
+    QPlainTextEdit#codeEditor {
+        background-color: #FFFFFF;
+        color: #242424;
+        selection-background-color: #E4EAF3;
+        selection-color: #242424;
+        font-family: Consolas;
         font-size: 12px;
     }
-    QTabWidget#editorTabs QTabBar::tab:selected {
-        background-color: #FFFFFF;
-        color: #171717;
-        border-color: #DBEAFE;
-    }
     QWidget#editorModeRow {
-        background-color: #F8FAFC;
+        background-color: #F8F8F8;
+        border-bottom: 1px solid #E5E5E5;
     }
     QLabel#editorModeLabel {
-        color: #77756F;
+        color: #8C8C8C;
         font-size: 11px;
-        font-weight: 600;
     }
     QComboBox#editorModeSelector {
         background-color: #FFFFFF;
         color: #242424;
-        border: 1px solid #D4D4D4;
-        border-radius: 4px;
-        padding: 2px 8px;
+        border: 1px solid #E5E5E5;
+        border-radius: 3px;
+        padding: 1px 6px;
         font-size: 11px;
-        min-height: 20px;
-    }
-    QPlainTextEdit#codeEditor {
-        background-color: #FFFFFF;
-        color: #171717;
-        border: none;
-        selection-background-color: #DBEAFE;
-        selection-color: #171717;
-        font-family: Consolas;
-        font-size: 12px;
-        padding: 4px;
-    }
-    QLabel#editorEmptyHint {
-        color: #77756F;
-        font-size: 12px;
-        background-color: #FFFFFF;
+        min-height: 18px;
     }
     QWidget#editorStatusBar {
-        background-color: #EFF6FF;
-        border-top: 1px solid #DBEAFE;
+        background-color: #F8F8F8;
+        border-top: 1px solid #E5E5E5;
     }
-    QLabel#editorFileNameLabel {
-        color: #242424;
+    QLabel#editorStatusLabel {
+        color: #616161;
         font-size: 11px;
-        font-weight: 600;
     }
     QLabel#editorNoticeLabel {
-        color: #77756F;
+        color: #616161;
         font-size: 11px;
     }
     QLabel#editorPositionLabel {
-        color: #77756F;
+        color: #616161;
         font-size: 11px;
+    }
+    QPushButton#editorStatusButton {
+        background-color: transparent;
+        color: #616161;
+        border: none;
+        font-size: 11px;
+        padding: 0 6px;
+    }
+    QPushButton#editorStatusButton:hover {
+        color: #242424;
+    }
+    QPushButton#editorStatusButton:checked {
+        color: #242424;
+    }
+    QSplitter::handle {
+        background-color: #E5E5E5;
+    }
+    QSplitter::handle:hover {
+        background-color: #8C8C8C;
+    }
+    QScrollBar:vertical {
+        background: transparent;
+        width: 10px;
+        margin: 0;
+    }
+    QScrollBar::handle:vertical {
+        background-color: #C8C8C8;
+        border-radius: 4px;
+        min-height: 24px;
+    }
+    QScrollBar::handle:vertical:hover {
+        background-color: #B0B0B0;
+    }
+    QScrollBar:horizontal {
+        background: transparent;
+        height: 10px;
+        margin: 0;
+    }
+    QScrollBar::handle:horizontal {
+        background-color: #C8C8C8;
+        border-radius: 4px;
+        min-width: 24px;
+    }
+    QScrollBar::handle:horizontal:hover {
+        background-color: #B0B0B0;
+    }
+    QScrollBar::add-line, QScrollBar::sub-line {
+        width: 0;
+        height: 0;
+    }
+    QScrollBar::add-page, QScrollBar::sub-page {
+        background: transparent;
     }
 """
 
@@ -176,11 +208,10 @@ class EditorPage(QWidget):
     """Edit a project's files without leaving Flutter Toolkit."""
 
     back_clicked = Signal()
-    show_console_clicked = Signal()
     run_project_clicked = Signal()
-    open_project_clicked = Signal()
+    reload_project_clicked = Signal()
 
-    def __init__(self):
+    def __init__(self, panel: EditorPanel | None = None):
         super().__init__()
         self.setObjectName("editorWorkspace")
         set_widget_stylesheet(self, _EDITOR_STYLE)
@@ -188,24 +219,44 @@ class EditorPage(QWidget):
         self._project: dict | None = None
         self._dark = current_theme() == DARK_THEME
         self._tabs_by_path: dict[str, FileEditorTab] = {}
+        self._panel_height = 240
+        self._running = False
+        self._can_reload = False
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         layout.addWidget(self._build_toolbar())
 
-        splitter = QSplitter(Qt.Orientation.Horizontal)
-        splitter.setChildrenCollapsible(False)
-        splitter.addWidget(self._build_explorer())
-        splitter.addWidget(self._build_editor_panel())
-        splitter.setStretchFactor(0, 0)
-        splitter.setStretchFactor(1, 1)
-        splitter.setSizes([260, 1180])
-        layout.addWidget(splitter, 1)
+        self.main_splitter = QSplitter(Qt.Orientation.Horizontal)
+        self.main_splitter.setChildrenCollapsible(False)
+        self.main_splitter.setHandleWidth(1)
+        self.main_splitter.addWidget(self._build_explorer())
+        self.main_splitter.addWidget(self._build_editor_panel())
+        self.main_splitter.setStretchFactor(0, 0)
+        self.main_splitter.setStretchFactor(1, 1)
+        self.main_splitter.setSizes([240, 1200])
+
+        self.panel = panel if panel is not None else EditorPanel()
+        self.panel.reveal_requested.connect(self._on_panel_reveal_requested)
+        self.panel.close_requested.connect(self.hide_panel)
+        self.panel.setVisible(False)
+
+        self.body_splitter = QSplitter(Qt.Orientation.Vertical)
+        self.body_splitter.setChildrenCollapsible(False)
+        self.body_splitter.setHandleWidth(1)
+        self.body_splitter.addWidget(self.main_splitter)
+        self.body_splitter.addWidget(self.panel)
+        self.body_splitter.setStretchFactor(0, 1)
+        self.body_splitter.setStretchFactor(1, 0)
+        self.body_splitter.setCollapsible(0, False)
+        self.body_splitter.setCollapsible(1, False)
+        self.body_splitter.setSizes([640, 0])
+        layout.addWidget(self.body_splitter, 1)
+        layout.addWidget(self._build_status_bar())
 
         self._install_shortcuts()
         self._update_project_actions()
-        self._update_actions()
         self._update_status()
 
     # Construction
@@ -214,67 +265,33 @@ class EditorPage(QWidget):
         toolbar = QWidget()
         toolbar.setObjectName("editorToolbar")
         toolbar_layout = QHBoxLayout(toolbar)
-        toolbar_layout.setContentsMargins(12, 6, 12, 6)
-        toolbar_layout.setSpacing(8)
+        toolbar_layout.setContentsMargins(8, 5, 10, 5)
+        toolbar_layout.setSpacing(6)
 
-        self.back_button = QPushButton("‹  Projects")
-        self.back_button.setObjectName("editorToolButton")
-        self.back_button.setToolTip("Back to your projects")
+        self.back_button = self._tool_button("‹  Projects", "Back to your projects")
         self.back_button.clicked.connect(self.back_clicked)
         toolbar_layout.addWidget(self.back_button)
 
         self.project_label = QLabel("No project")
         self.project_label.setObjectName("editorProjectLabel")
-        toolbar_layout.addWidget(self.project_label, 1)
+        self.project_label.setContentsMargins(4, 0, 0, 0)
+        toolbar_layout.addWidget(self.project_label)
 
-        self.undo_button = self._tool_button("Undo", "Undo (Ctrl+Z)")
-        self.undo_button.clicked.connect(self._undo)
-        toolbar_layout.addWidget(self.undo_button)
-
-        self.redo_button = self._tool_button("Redo", "Redo (Ctrl+Y)")
-        self.redo_button.clicked.connect(self._redo)
-        toolbar_layout.addWidget(self.redo_button)
-
-        self.find_button = self._tool_button("Find", "Find (Ctrl+F)")
-        self.find_button.clicked.connect(lambda: self.show_find(False))
-        toolbar_layout.addWidget(self.find_button)
-
-        self.replace_button = self._tool_button("Replace", "Find and replace (Ctrl+H)")
-        self.replace_button.clicked.connect(lambda: self.show_find(True))
-        toolbar_layout.addWidget(self.replace_button)
-
-        self.save_button = QPushButton("Save")
-        self.save_button.setObjectName("editorPrimaryButton")
-        self.save_button.setToolTip("Save the current file (Ctrl+S)")
-        self.save_button.clicked.connect(self.save_current)
-        toolbar_layout.addWidget(self.save_button)
-
-        self.save_all_button = self._tool_button(
-            "Save All", "Save all files (Ctrl+Shift+S)"
-        )
-        self.save_all_button.clicked.connect(self.save_all)
-        toolbar_layout.addWidget(self.save_all_button)
-
-        toolbar_layout.addSpacing(8)
-
-        self.console_button = self._tool_button(
-            "Console",
-            "Show build and run details in the project console (Ctrl+Shift+C)",
-        )
-        self.console_button.clicked.connect(self.show_console_clicked)
-        toolbar_layout.addWidget(self.console_button)
+        toolbar_layout.addStretch(1)
 
         self.run_button = QPushButton("Run")
         self.run_button.setObjectName("editorPrimaryButton")
         self.run_button.setToolTip("Run the project on the emulator (F5)")
+        self.run_button.setFixedHeight(24)
+        self.run_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.run_button.clicked.connect(self.run_project_clicked)
         toolbar_layout.addWidget(self.run_button)
 
-        self.vscode_button = self._tool_button(
-            "VS Code", "Open the project folder in Visual Studio Code"
+        self.reload_button = self._tool_button(
+            "Reload", "Apply a hot reload to the running app"
         )
-        self.vscode_button.clicked.connect(self.open_project_clicked)
-        toolbar_layout.addWidget(self.vscode_button)
+        self.reload_button.clicked.connect(self.reload_project_clicked)
+        toolbar_layout.addWidget(self.reload_button)
         return toolbar
 
     def _tool_button(self, text: str, tooltip: str) -> QPushButton:
@@ -282,39 +299,52 @@ class EditorPage(QWidget):
         button.setObjectName("editorToolButton")
         button.setToolTip(tooltip)
         button.setCursor(Qt.CursorShape.PointingHandCursor)
+        button.setFixedHeight(24)
         return button
 
     def _build_explorer(self) -> QWidget:
         explorer = QWidget()
         explorer.setObjectName("editorExplorer")
-        explorer.setMinimumWidth(170)
+        explorer.setMinimumWidth(180)
         explorer_layout = QVBoxLayout(explorer)
-        explorer_layout.setContentsMargins(10, 8, 6, 8)
-        explorer_layout.setSpacing(6)
+        explorer_layout.setContentsMargins(0, 0, 0, 0)
+        explorer_layout.setSpacing(0)
+
+        header = QWidget()
+        header.setObjectName("editorExplorerHeader")
+        header_layout = QHBoxLayout(header)
+        header_layout.setContentsMargins(12, 10, 12, 6)
+        header_layout.setSpacing(6)
         heading = QLabel("PROJECT FILES")
         heading.setObjectName("editorExplorerHeading")
-        explorer_layout.addWidget(heading)
+        header_layout.addWidget(heading, 1)
+        explorer_layout.addWidget(header)
+
         self.file_tree = ProjectFileTree()
         self.file_tree.file_open_requested.connect(self.open_file)
         explorer_layout.addWidget(self.file_tree, 1)
         return explorer
 
     def _build_editor_panel(self) -> QWidget:
-        panel = QWidget()
-        panel.setObjectName("editorPanel")
-        panel_layout = QVBoxLayout(panel)
+        editor_panel = QWidget()
+        editor_panel.setObjectName("editorArea")
+        panel_layout = QVBoxLayout(editor_panel)
         panel_layout.setContentsMargins(0, 0, 0, 0)
         panel_layout.setSpacing(0)
 
+        self.tab_bar = EditorTabBar()
         self.tabs = QTabWidget()
         self.tabs.setObjectName("editorTabs")
-        self.tabs.setTabsClosable(True)
+        self.tabs.setTabBar(self.tab_bar)
+        self.tabs.setTabsClosable(False)
         self.tabs.setMovable(True)
         self.tabs.setDocumentMode(True)
-        self.tabs.tabCloseRequested.connect(self.close_tab)
+        self.tab_bar.tabCloseRequested.connect(self.close_tab)
         self.tabs.currentChanged.connect(self._on_current_tab_changed)
 
-        self.empty_hint = QLabel("Open a file from the project tree to start editing.")
+        self.empty_hint = QLabel(
+            "Open a file from the project explorer to start editing."
+        )
         self.empty_hint.setObjectName("editorEmptyHint")
         self.empty_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.empty_hint.setWordWrap(True)
@@ -323,18 +353,17 @@ class EditorPage(QWidget):
         self._content_stack.addWidget(self.empty_hint)
         self._content_stack.addWidget(self.tabs)
         panel_layout.addWidget(self._content_stack, 1)
-        panel_layout.addWidget(self._build_status_bar())
-        return panel
+        return editor_panel
 
     def _build_status_bar(self) -> QWidget:
         status_bar = QWidget()
         status_bar.setObjectName("editorStatusBar")
         status_layout = QHBoxLayout(status_bar)
-        status_layout.setContentsMargins(10, 4, 10, 4)
-        status_layout.setSpacing(10)
+        status_layout.setContentsMargins(12, 3, 8, 3)
+        status_layout.setSpacing(12)
 
         self.file_status_label = QLabel("No file open")
-        self.file_status_label.setObjectName("editorFileNameLabel")
+        self.file_status_label.setObjectName("editorStatusLabel")
         status_layout.addWidget(self.file_status_label)
 
         self.notice_label = QLabel("")
@@ -344,9 +373,20 @@ class EditorPage(QWidget):
         self.position_label = QLabel("")
         self.position_label.setObjectName("editorPositionLabel")
         status_layout.addWidget(self.position_label)
+
+        self.panel_toggle_button = QPushButton("Panel")
+        self.panel_toggle_button.setObjectName("editorStatusButton")
+        self.panel_toggle_button.setCheckable(True)
+        self.panel_toggle_button.setToolTip("Show or hide the panel (Ctrl+J)")
+        self.panel_toggle_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.panel_toggle_button.setFixedHeight(20)
+        self.panel_toggle_button.clicked.connect(self.toggle_panel)
+        status_layout.addWidget(self.panel_toggle_button)
         return status_bar
 
     def _install_shortcuts(self) -> None:
+        # Undo and redo stay on the editor's own Ctrl+Z / Ctrl+Y bindings; the
+        # toolbar no longer carries buttons for them.
         context = Qt.ShortcutContext.WidgetWithChildrenShortcut
         shortcuts = (
             (QKeySequence.StandardKey.Save, self.save_current),
@@ -354,8 +394,9 @@ class EditorPage(QWidget):
             (QKeySequence("Ctrl+H"), lambda: self.show_find(True)),
             (QKeySequence("Ctrl+Shift+S"), self.save_all),
             (QKeySequence("Ctrl+W"), self.close_current_tab),
+            (QKeySequence("Ctrl+J"), self.toggle_panel),
+            (QKeySequence("Ctrl+Shift+C"), self.toggle_panel),
             (QKeySequence("F5"), self.run_project_clicked),
-            (QKeySequence("Ctrl+Shift+C"), self.show_console_clicked),
         )
         for sequence, handler in shortcuts:
             shortcut = QShortcut(QKeySequence(sequence), self)
@@ -376,7 +417,6 @@ class EditorPage(QWidget):
             self.file_tree.set_root(None)
             self.close_all_tabs(confirm=False)
             self._update_project_actions()
-            self._update_actions()
             self._update_status()
             return
 
@@ -395,7 +435,6 @@ class EditorPage(QWidget):
         self.close_all_tabs(confirm=False)
         self._set_notice("")
         self._update_project_actions()
-        self._update_actions()
         self._update_status()
 
     @property
@@ -462,12 +501,11 @@ class EditorPage(QWidget):
         self._tabs_by_path[key] = tab
         index = self.tabs.addTab(tab, tab.display_title())
         self.tabs.setTabToolTip(index, str(tab.path))
+        self.tab_bar.set_dirty(index, False)
         tab.modified_changed.connect(
             lambda _modified, tab=tab: self._on_tab_modified(tab)
         )
         tab.cursor_position_changed.connect(self._update_status)
-        tab.editor.undoAvailable.connect(self._update_actions)
-        tab.editor.redoAvailable.connect(self._update_actions)
         self.tabs.setCurrentWidget(tab)
         tab.focus_editor()
         self._set_notice(f"Opened {tab.file_name}.", True)
@@ -495,7 +533,6 @@ class EditorPage(QWidget):
         self.tabs.removeTab(index)
         self._tabs_by_path.pop(os.path.normcase(str(tab.path.resolve())), None)
         tab.deleteLater()
-        self._update_actions()
         self._update_status()
 
     def close_all_tabs(self, confirm: bool = True) -> bool:
@@ -510,7 +547,6 @@ class EditorPage(QWidget):
                     None,
                 )
             tab.deleteLater()
-        self._update_actions()
         self._update_status()
         return True
 
@@ -542,21 +578,10 @@ class EditorPage(QWidget):
             QMessageBox.warning(self, "Save failed", f"Could not save {tab.path}.\n\n{error}")
             return False
         self._set_notice(f"Saved {tab.file_name}.", True)
-        self._update_actions()
         self._update_status()
         return True
 
     # Editor commands
-
-    def _undo(self) -> None:
-        tab = self.current_tab()
-        if tab is not None:
-            tab.editor.undo()
-
-    def _redo(self) -> None:
-        tab = self.current_tab()
-        if tab is not None:
-            tab.editor.redo()
 
     def show_find(self, replace: bool = False) -> None:
         tab = self.current_tab()
@@ -565,10 +590,13 @@ class EditorPage(QWidget):
             return
         tab.show_find(replace)
 
-    # Status and theme
+    # Status, theme and panel
 
     def refresh_theme(self, dark: bool) -> None:
         self._dark = dark
+        self.file_tree.refresh_theme(dark)
+        self.tab_bar.refresh_theme(dark)
+        self.panel.refresh_theme(dark)
         for tab in self.open_tabs():
             tab.refresh_theme(dark)
 
@@ -579,39 +607,64 @@ class EditorPage(QWidget):
 
     def _update_project_actions(self) -> None:
         has_project = self._project is not None
-        for button in (
-            self.console_button,
-            self.run_button,
-            self.vscode_button,
-        ):
-            button.setEnabled(has_project)
+        self.run_button.setEnabled(has_project)
+        # Reloading only means something while a run session accepts it.
+        self.reload_button.setEnabled(
+            has_project and self._running and self._can_reload
+        )
+        is_android = (self._project or {}).get("type") == "android"
+        self.reload_button.setToolTip(
+            "Rebuild the APK and restart the app on the emulator"
+            if is_android
+            else "Apply a hot reload to the running app"
+        )
 
-    def set_running(self, running: bool) -> None:
-        """Keep the toolbar's run button in sync with the run state."""
+    def set_running(self, running: bool, can_reload: bool = False) -> None:
+        """Keep the toolbar's run controls in sync with the run state."""
+        self._running = running
+        self._can_reload = can_reload
         if running:
             self.run_button.setText("Stop")
             self.run_button.setToolTip("Stop the running project (F5)")
         else:
             self.run_button.setText("Run")
             self.run_button.setToolTip("Run the project on the emulator (F5)")
+        self._update_project_actions()
 
-    def _update_actions(self) -> None:
-        tab = self.current_tab()
-        has_tab = tab is not None
-        can_undo = False
-        can_redo = False
+    # Panel
+
+    def reveal_panel(self, tab: int | None = None) -> None:
+        """Show the bottom panel, restoring the height it last had."""
         if tab is not None:
-            document = tab.editor.document()
-            can_undo = document.isUndoAvailable()
-            can_redo = document.isRedoAvailable()
-        self.undo_button.setEnabled(can_undo)
-        self.redo_button.setEnabled(can_redo)
-        self.find_button.setEnabled(has_tab)
-        self.replace_button.setEnabled(has_tab)
-        self.save_button.setEnabled(has_tab and tab.has_unsaved_changes())
-        self.save_all_button.setEnabled(
-            any(t.has_unsaved_changes() for t in self.open_tabs())
-        )
+            self.panel.tabs.setCurrentIndex(tab)
+        self.panel_toggle_button.setChecked(True)
+        if not self.panel.isHidden():
+            return
+        height = max(self.panel.minimumHeight(), self._panel_height)
+        total = self.body_splitter.height() or height * 3
+        self.body_splitter.setSizes([max(total - height, 120), height])
+        self.panel.setVisible(True)
+
+    def hide_panel(self) -> None:
+        sizes = self.body_splitter.sizes()
+        if len(sizes) == 2 and sizes[1] > 0:
+            self._panel_height = sizes[1]
+        self.panel.setVisible(False)
+        self.panel_toggle_button.setChecked(False)
+
+    def toggle_panel(self) -> None:
+        if self.panel.isHidden():
+            self.reveal_panel()
+        else:
+            self.hide_panel()
+
+    @property
+    def panel_visible(self) -> bool:
+        """True while the panel is shown, even if the page is not on screen."""
+        return not self.panel.isHidden()
+
+    def _on_panel_reveal_requested(self) -> None:
+        self.reveal_panel(TAB_TERMINAL)
 
     def _update_status(self) -> None:
         tab = self.current_tab()
@@ -627,14 +680,12 @@ class EditorPage(QWidget):
         self.position_label.setText(tab.cursor_summary())
 
     def _on_current_tab_changed(self, _index: int) -> None:
-        self._update_actions()
         self._update_status()
 
     def _on_tab_modified(self, tab: FileEditorTab) -> None:
         index = self.tabs.indexOf(tab)
         if index >= 0:
-            self.tabs.setTabText(index, tab.display_title())
-        self._update_actions()
+            self.tab_bar.set_dirty(index, tab.has_unsaved_changes())
         self._update_status()
 
     # Unsaved-change guards

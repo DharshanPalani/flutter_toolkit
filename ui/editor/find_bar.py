@@ -25,14 +25,14 @@ class FindReplaceBar(QWidget):
         self.setObjectName("findBar")
         set_widget_stylesheet(self, """
             QWidget#findBar {
-                background-color: #F8FAFC;
-                border-top: 1px solid #DBEAFE;
+                background-color: #F8F8F8;
+                border-top: 1px solid #E5E5E5;
             }
             QLineEdit#findInput, QLineEdit#replaceInput {
                 background-color: #FFFFFF;
                 color: #242424;
                 border: 1px solid #D4D4D4;
-                border-radius: 4px;
+                border-radius: 3px;
                 padding: 3px 8px;
                 font-size: 12px;
                 min-height: 20px;
@@ -41,21 +41,21 @@ class FindReplaceBar(QWidget):
                 border-color: #2563EB;
             }
             QPushButton#findBarButton {
-                background-color: #FFFFFF;
+                background-color: transparent;
                 color: #343434;
-                border: 1px solid #BFDBFE;
-                border-radius: 4px;
+                border: 1px solid #D4D4D4;
+                border-radius: 3px;
                 padding: 2px 9px;
                 font-size: 12px;
                 min-height: 22px;
             }
             QPushButton#findBarButton:hover {
-                background-color: #DBEAFE;
+                background-color: #ECECEC;
+                border-color: #B0B0B0;
             }
             QPushButton#findBarButton:disabled {
-                color: #A3A3A3;
-                border-color: #E5E7EB;
-                background-color: #F8FAFC;
+                color: #8C8C8C;
+                border-color: #E5E5E5;
             }
             QCheckBox#findCaseCheck {
                 color: #343434;
@@ -63,7 +63,7 @@ class FindReplaceBar(QWidget):
                 spacing: 4px;
             }
             QLabel#findResultLabel {
-                color: #77756F;
+                color: #616161;
                 font-size: 11px;
             }
         """)

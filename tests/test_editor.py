@@ -6,8 +6,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QTextCursor
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtGui import QShortcut, QTextCursor
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QMessageBox, QPushButton
 
 from ui.editor.code_editor import CodeEditor
 from ui.editor.document import (
@@ -32,7 +33,9 @@ from ui.editor.file_types import (
     language_for_path,
 )
 from ui.editor.find_bar import FindReplaceBar
+from ui.editor.panel import TAB_BUILD, TAB_TERMINAL
 from ui.editor.tab import FileEditorTab
+from ui.editor.tab_bar import MAX_TAB_WIDTH, TAB_HEIGHT
 from ui.editor.text_utils import (
     indent_for_new_line,
     indent_text_line,
@@ -373,7 +376,7 @@ class TestFileEditorTab(EditorTestCase):
         _replace_text(tab.editor, "class MainActivity { int x = 1; }\n")
 
         self.assertTrue(tab.has_unsaved_changes())
-        self.assertEqual(tab.display_title(), "MainActivity.java •")
+        self.assertEqual(tab.display_title(), "MainActivity.java")
         self.assertEqual(changes, [True])
 
         tab.save()
@@ -442,13 +445,15 @@ class TestEditorPage(EditorTestCase):
         self.assertEqual(page.file_tree.root, self.root)
         self.assertEqual(page.tab_count(), 0)
         self.assertEqual(page.file_status_label.text(), "No file open")
-        self.assertFalse(page.save_button.isEnabled())
+        self.assertTrue(page.run_button.isEnabled())
+        self.assertFalse(page.panel_visible)
 
         page.set_project(None)
 
         self.assertIsNone(page.project)
         self.assertEqual(page.project_label.text(), "No project")
         self.assertIsNone(page.file_tree.root)
+        self.assertFalse(page.run_button.isEnabled())
 
     def test_open_file_creates_a_tab_and_reuses_it(self):
         java = _write(self.root / "app" / "MainActivity.java", "class A {}\n")
@@ -513,8 +518,7 @@ class TestEditorPage(EditorTestCase):
         tab = page.open_file(str(java))
         _replace_text(tab.editor, "class A { int x = 1; }\n")
         self.assertTrue(page.has_unsaved_changes())
-        self.assertTrue(page.save_button.isEnabled())
-        self.assertTrue(page.save_all_button.isEnabled())
+        self.assertTrue(page.tab_bar.is_dirty(0))
 
         with patch.object(EditorPage, "_confirm_discard_tab", return_value=False) as ask:
             self.assertFalse(page.close_tab(0))
@@ -571,7 +575,8 @@ class TestEditorPage(EditorTestCase):
         page.tabs.setCurrentIndex(0)
         page.current_tab().editor.insertPlainText("// edited\n")
 
-        self.assertEqual(page.tabs.tabText(0), "MainActivity.java •")
+        self.assertEqual(page.tabs.tabText(0), "MainActivity.java")
+        self.assertTrue(page.tab_bar.is_dirty(0))
         self.assertIn("#15803D", page.notice_label.styleSheet())
 
 
@@ -605,7 +610,7 @@ class TestUnsavedChangeGuards(EditorTestCase):
 
         self.assertEqual(java.read_text(encoding="utf-8"), "class A {}\n")
 
-    def test_save_all_button_persists_changes_before_leaving(self):
+    def test_saving_from_the_prompt_persists_changes_before_leaving(self):
         page = self._dirty_page()
         java = page.current_tab().path
 
@@ -650,33 +655,236 @@ class TestEditorToolbar(EditorTestCase):
         page = EditorPage()
         self.addCleanup(page.deleteLater)
         fired = []
-        page.show_console_clicked.connect(lambda: fired.append("console"))
         page.run_project_clicked.connect(lambda: fired.append("run"))
-        page.open_project_clicked.connect(lambda: fired.append("vscode"))
+        page.reload_project_clicked.connect(lambda: fired.append("reload"))
 
         self.assertFalse(page.run_button.isEnabled())
-        self.assertFalse(page.console_button.isEnabled())
-        self.assertFalse(page.vscode_button.isEnabled())
+        self.assertFalse(page.reload_button.isEnabled())
         page.run_button.click()
         self.assertEqual(fired, [])
 
         page.set_project(self.project)
         self.assertTrue(page.run_button.isEnabled())
-        self.assertTrue(page.console_button.isEnabled())
-        self.assertTrue(page.vscode_button.isEnabled())
+        # Reload only earns its place while a run session can take it.
+        self.assertFalse(page.reload_button.isEnabled())
         page.run_button.click()
-        page.console_button.click()
-        page.vscode_button.click()
-        self.assertEqual(fired, ["run", "console", "vscode"])
+        page.reload_button.click()
+        self.assertEqual(fired, ["run"])
 
-        page.set_running(True)
+        page.set_running(True, True)
         self.assertEqual(page.run_button.text(), "Stop")
+        self.assertTrue(page.reload_button.isEnabled())
+        page.reload_button.click()
+        self.assertEqual(fired, ["run", "reload"])
+
         page.set_running(False)
         self.assertEqual(page.run_button.text(), "Run")
+        self.assertFalse(page.reload_button.isEnabled())
 
         page.set_project(None)
         self.assertFalse(page.run_button.isEnabled())
-        self.assertFalse(page.console_button.isEnabled())
+        self.assertFalse(page.reload_button.isEnabled())
+
+    def test_toolbar_only_keeps_the_actions_that_earn_their_space(self):
+        page = EditorPage()
+        self.addCleanup(page.deleteLater)
+
+        labels = [
+            button.text()
+            for button in page.findChildren(QPushButton)
+            if button.objectName() in ("editorToolButton", "editorPrimaryButton")
+        ]
+        self.assertEqual(labels, ["‹  Projects", "Run", "Reload"])
+
+    def test_editor_shortcuts_survive_the_toolbar_cleanup(self):
+        page = EditorPage()
+        self.addCleanup(page.deleteLater)
+
+        sequences = {
+            shortcut.key().toString() for shortcut in page.findChildren(QShortcut)
+        }
+        for expected in (
+            "Ctrl+S",
+            "Ctrl+F",
+            "Ctrl+H",
+            "Ctrl+Shift+S",
+            "Ctrl+W",
+            "Ctrl+J",
+            "F5",
+        ):
+            self.assertIn(expected, sequences)
+
+    def test_panel_toggle_opens_and_hides_the_bottom_panel(self):
+        page = EditorPage()
+        page.set_project(self.project)
+        self.addCleanup(page.deleteLater)
+
+        self.assertFalse(page.panel_visible)
+        page.panel_toggle_button.click()
+        self.assertTrue(page.panel_visible)
+        self.assertTrue(page.panel_toggle_button.isChecked())
+
+        page.panel_toggle_button.click()
+        self.assertFalse(page.panel_visible)
+        self.assertFalse(page.panel_toggle_button.isChecked())
+
+        page.reveal_panel()
+        self.assertTrue(page.panel_visible)
+        page.panel.close_button.click()
+        self.assertFalse(page.panel_visible)
+
+    def test_run_requests_reveal_the_panel_on_the_terminal_tab(self):
+        page = EditorPage()
+        page.set_project(self.project)
+        self.addCleanup(page.deleteLater)
+
+        page.panel.tabs.setCurrentIndex(TAB_BUILD)
+        page.panel.reveal()
+
+        self.assertTrue(page.panel_visible)
+        self.assertEqual(page.panel.tabs.currentIndex(), TAB_TERMINAL)
+
+
+class TestExplorerCompaction(EditorTestCase):
+    def _packaged_project(self, with_layout: bool = False) -> EditorPage:
+        package = (
+            self.root / "app" / "src" / "main" / "java" / "com" / "example" / "app"
+        )
+        package.mkdir(parents=True)
+        _write(package / "MainActivity.java", "class MainActivity {}\n")
+        _write(self.root / "app" / "build.gradle", "plugins {}\n")
+        if with_layout:
+            layout = self.root / "app" / "src" / "main" / "res" / "layout"
+            layout.mkdir(parents=True)
+            _write(layout / "activity_main.xml", "<LinearLayout />\n")
+        page = EditorPage()
+        page.set_project(self.project)
+        self.addCleanup(page.deleteLater)
+        return page
+
+    @staticmethod
+    def _labels(page: EditorPage) -> list[str]:
+        tree = page.file_tree
+        return [tree.topLevelItem(index).text(0) for index in range(tree.topLevelItemCount())]
+
+    def _node(self, page: EditorPage, label: str):
+        tree = page.file_tree
+        item = tree.topLevelItem(self._labels(page).index(label))
+        item.setExpanded(True)
+        return item
+
+    def test_single_child_directory_chains_collapse_into_one_row(self):
+        page = self._packaged_project()
+
+        app_item = self._node(page, "app")
+
+        self.assertEqual(
+            [app_item.child(index).text(0) for index in range(app_item.childCount())],
+            ["src/main/java/com/example/app", "build.gradle"],
+        )
+
+    def test_compacted_rows_keep_the_real_paths(self):
+        page = self._packaged_project()
+        tree = page.file_tree
+        node = self._node(page, "app").child(0)
+
+        deepest = (
+            self.root
+            / "app"
+            / "src"
+            / "main"
+            / "java"
+            / "com"
+            / "example"
+            / "app"
+        )
+        self.assertEqual(node.toolTip(0), str(deepest))
+
+        node.setExpanded(True)
+        self.assertEqual(node.childCount(), 1)
+        file_item = node.child(0)
+        self.assertEqual(file_item.text(0), "MainActivity.java")
+        self.assertEqual(file_item.toolTip(0), str(deepest / "MainActivity.java"))
+
+        opened: list[str] = []
+        tree.file_open_requested.connect(opened.append)
+        tree._on_item_clicked(file_item, 0)
+        self.assertEqual(opened, [str(deepest / "MainActivity.java")])
+
+    def test_directories_with_more_than_one_entry_stay_separate(self):
+        page = self._packaged_project(with_layout=True)
+
+        node = self._node(page, "app").child(0)
+        self.assertEqual(node.text(0), "src/main")
+
+        node.setExpanded(True)
+        self.assertEqual(
+            [node.child(index).text(0) for index in range(node.childCount())],
+            ["java/com/example/app", "res/layout"],
+        )
+
+    def test_opening_a_file_through_the_tree_creates_a_tab(self):
+        page = self._packaged_project()
+        tree = page.file_tree
+        node = self._node(page, "app").child(0)
+        node.setExpanded(True)
+
+        tree._on_item_clicked(node.child(0), 0)
+
+        self.assertEqual(page.tab_count(), 1)
+        self.assertEqual(page.tabs.tabText(0), "MainActivity.java")
+
+
+class TestEditorTabBar(EditorTestCase):
+    def _page_with_two_tabs(self) -> EditorPage:
+        page = EditorPage()
+        page.set_project(self.project)
+        self.addCleanup(page.deleteLater)
+        first = _write(self.root / "One.java", "class One {}\n")
+        second = _write(self.root / "Two.java", "class Two {}\n")
+        page.open_file(str(first))
+        page.open_file(str(second))
+        return page
+
+    def test_tabs_stay_compact_and_track_unsaved_changes(self):
+        page = self._page_with_two_tabs()
+        bar = page.tab_bar
+
+        self.assertEqual(bar.count(), 2)
+        self.assertEqual(bar.currentIndex(), 1)
+        self.assertFalse(bar.is_dirty(1))
+
+        size = bar.tabSizeHint(0)
+        self.assertEqual(size.height(), TAB_HEIGHT)
+        self.assertLessEqual(size.width(), MAX_TAB_WIDTH)
+
+        _replace_text(page.current_tab().editor, "class Two { int x = 1; }\n")
+        self.assertTrue(bar.is_dirty(1))
+        self.assertFalse(bar.is_dirty(0))
+        self.assertEqual(page.tabs.tabText(1), "Two.java")
+
+        page.current_tab().save()
+        self.assertFalse(bar.is_dirty(1))
+
+    def test_clicking_the_close_glyph_closes_the_tab(self):
+        page = self._page_with_two_tabs()
+        bar = page.tab_bar
+
+        glyph = bar._glyph_rect(bar.tabRect(0)).center()
+        QTest.mouseClick(bar, Qt.MouseButton.LeftButton, pos=glyph)
+
+        self.assertEqual(page.tab_count(), 1)
+        self.assertEqual(page.tabs.tabText(0), "Two.java")
+
+    def test_clicking_a_tab_body_switches_tabs_instead_of_closing(self):
+        page = self._page_with_two_tabs()
+        bar = page.tab_bar
+
+        rect = bar.tabRect(0)
+        QTest.mouseClick(bar, Qt.MouseButton.LeftButton, pos=rect.center())
+
+        self.assertEqual(page.tab_count(), 2)
+        self.assertEqual(bar.currentIndex(), 0)
 
 
 class TestEditorWindowIntegration(EditorTestCase):
@@ -717,7 +925,7 @@ class TestEditorWindowIntegration(EditorTestCase):
         self.assertIs(window.pages.currentWidget(), editor)
         self.assertEqual(editor.project_label.text(), "sample_app")
         self.assertEqual(editor.file_tree.root, self.root)
-        self.assertEqual(window.console.project_title.text(), "sample_app")
+        self.assertEqual(window.console.project["name"], "sample_app")
 
         window.leave_editor()
 

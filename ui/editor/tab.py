@@ -118,8 +118,8 @@ class FileEditorTab(QWidget):
         return self.is_modified()
 
     def display_title(self) -> str:
-        """Tab label: the file name plus a dot when there are unsaved edits."""
-        return f"{self.file_name} •" if self.has_unsaved_changes() else self.file_name
+        """Tab label: just the file name; unsaved state is drawn by the tab bar."""
+        return self.file_name
 
     def cursor_summary(self) -> str:
         cursor = self.editor.textCursor()

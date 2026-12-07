@@ -7,22 +7,23 @@ from ui.theme import set_widget_stylesheet
 
 _STYLE = """
     QPushButton {
-        background-color: #FFFFFF;
+        background-color: transparent;
         color: #343434;
-        border: 1px solid #BFDBFE;
-        border-radius: 4px;
+        border: 1px solid #D4D4D4;
+        border-radius: 3px;
         font-size: 12px;
         font-weight: 500;
         padding: 0 12px;
-        min-height: 30px;
+        min-height: 26px;
     }
     QPushButton:hover {
-        background-color: #DBEAFE;
+        background-color: #ECECEC;
+        border-color: #B0B0B0;
     }
     QPushButton:disabled {
-        color: #A3A3A3;
-        border-color: #E5E7EB;
-        background-color: #F8FAFC;
+        color: #8C8C8C;
+        border-color: #E5E5E5;
+        background-color: transparent;
     }
     QPushButton#consoleRunButton {
         background-color: #2563EB;
@@ -52,7 +53,6 @@ class RunControlsPanel(QWidget):
     run_clicked = Signal()
     reload_clicked = Signal()
     restart_clicked = Signal()
-    open_editor_clicked = Signal()
     open_in_vscode_clicked = Signal()
 
     def __init__(self, parent=None):
@@ -67,7 +67,7 @@ class RunControlsPanel(QWidget):
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(8)
+        layout.setSpacing(6)
 
         self.run_button = self._button("Run Project", "consoleRunButton")
         self.run_button.setToolTip("Build and launch the project on the emulator.")
@@ -84,11 +84,6 @@ class RunControlsPanel(QWidget):
 
         layout.addStretch(1)
 
-        self.editor_button = self._button("Open Editor")
-        self.editor_button.setToolTip("Go back to the code editor.")
-        self.editor_button.clicked.connect(self.open_editor_clicked)
-        layout.addWidget(self.editor_button)
-
         self.open_button = self._button("Open in VS Code")
         self.open_button.setToolTip("Open the project folder in Visual Studio Code.")
         self.open_button.clicked.connect(self.open_in_vscode_clicked)
@@ -100,7 +95,7 @@ class RunControlsPanel(QWidget):
         button = QPushButton(text)
         if object_name:
             button.setObjectName(object_name)
-        button.setFixedHeight(32)
+        button.setFixedHeight(26)
         button.setCursor(Qt.CursorShape.PointingHandCursor)
         return button
 
@@ -141,7 +136,6 @@ class RunControlsPanel(QWidget):
         self.run_button.setEnabled(has_project)
         self.reload_button.setEnabled(running and can_reload)
         self.restart_button.setEnabled(running and can_reload)
-        self.editor_button.setEnabled(has_project)
         self.open_button.setEnabled(has_project and not running)
 
     def mark_stopping(self) -> None:

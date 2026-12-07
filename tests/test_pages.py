@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 
 
 from installer import project_manager
+from ui.editor.panel import TAB_TERMINAL
 from ui.pages.directory import DirectoryPage
 from ui.pages.installation import InstallationPage
 from ui.pages.project_hub import ProjectHubPage
@@ -206,7 +207,7 @@ class TestPagesAndShell(unittest.TestCase):
         finally:
             window.close()
 
-    def test_run_signals_reach_the_console_window_and_the_editor(self):
+    def test_run_signals_reach_the_panel_and_the_editor(self):
         project = {
             "name": "sample_app",
             "path": tempfile.gettempdir(),
@@ -219,14 +220,15 @@ class TestPagesAndShell(unittest.TestCase):
             window.show_editor()
             window.show_project_console()
             self.app.processEvents()
-            self.assertTrue(window.console.isVisible())
-            self.assertIn("sample_app", window.console.windowTitle())
+            editor = window._editor_page
+            self.assertTrue(editor.panel_visible)
+            self.assertEqual(editor.panel.tabs.currentIndex(), TAB_TERMINAL)
 
             window.project_controller.run_state_changed.emit(True, True)
             self.assertEqual(
                 window.console.controls.run_button.text(), "Stop Project"
             )
-            self.assertEqual(window._editor_page.run_button.text(), "Stop")
+            self.assertEqual(editor.run_button.text(), "Stop")
 
             window.project_controller.run_status_changed.emit(
                 "building", "Building Flutter project..."
@@ -238,7 +240,7 @@ class TestPagesAndShell(unittest.TestCase):
             self.assertIn("build", window.console.checklist.rows)
 
             window.project_controller.output_received.emit("flutter run\n")
-            self.assertIn("flutter run", window.console.output_console.text)
+            self.assertIn("flutter run", window.console.output_text)
 
             window.project_controller.status_changed.emit("Project selected.", True)
             self.assertEqual(
@@ -246,7 +248,7 @@ class TestPagesAndShell(unittest.TestCase):
             )
 
             window.project_controller.run_state_changed.emit(False, False)
-            self.assertEqual(window._editor_page.run_button.text(), "Run")
+            self.assertEqual(editor.run_button.text(), "Run")
         finally:
             window.close()
             self.app.processEvents()
@@ -562,7 +564,7 @@ class TestPagesAndShell(unittest.TestCase):
                 window.project_hub_page.styleSheet(),
             )
             self.assertIn(
-                "background-color: #202B3C;",
+                "background-color: #181818;",
                 window.console.styleSheet(),
             )
             self.assertIn(

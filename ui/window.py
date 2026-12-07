@@ -21,7 +21,7 @@ from ui.pages.settings import SettingsPage
 from ui.project_controller import ProjectController
 from ui.update_workers import InstallerDownloadWorker, UpdateCheckWorker
 from ui.window_mode import EDITOR_MODE, WIZARD_MODE, apply_window_mode
-from ui.windows.project_console import ProjectConsoleWindow
+from ui.editor.panel import TAB_TERMINAL, EditorPanel
 
 from installer.stages import (
     system_check, prepare, android_tools, android_sdk,
@@ -56,6 +56,7 @@ class MainWindow(QWidget):
         self.project_controller = ProjectController(self)
         self.active_project: dict | None = None
         self._editor_page = None
+        self._run_state: tuple[bool, bool] = (False, False)
         self.console = None
 
         self.setup_ui()
@@ -98,9 +99,11 @@ class MainWindow(QWidget):
 
         layout.addWidget(self.pages)
 
-        # The run/build details live in their own window so the editor can use
-        # the full main window.
-        self.console = ProjectConsoleWindow(self)
+        # Run and build details live in the panel docked at the bottom of the
+        # editor; creating it here keeps the controller signals wired no matter
+        # when the editor page itself is created. It is parented to the window
+        # so theme switches reach it before the editor is ever opened.
+        self.console = EditorPanel(self)
         apply_window_mode(self, WIZARD_MODE)
 
     def connect_signals(self):
@@ -173,12 +176,12 @@ class MainWindow(QWidget):
             self.project_controller.restart_project
         )
         self.console.open_project_clicked.connect(self.open_project)
-        self.console.open_editor_clicked.connect(self.show_editor)
 
     def _apply_theme(self, theme: str):
         application = QApplication.instance()
         if application:
             apply_theme(application, theme)
+        self.console.refresh_theme(theme == DARK_THEME)
         if self._editor_page is not None:
             self._editor_page.refresh_theme(theme == DARK_THEME)
 
@@ -190,11 +193,14 @@ class MainWindow(QWidget):
             return self._editor_page
         from ui.pages.editor import EditorPage
 
-        page = EditorPage()
+        page = EditorPage(panel=self.console)
         page.back_clicked.connect(self.leave_editor)
-        page.show_console_clicked.connect(self.show_project_console)
         page.run_project_clicked.connect(self.run_project)
-        page.open_project_clicked.connect(self.open_project)
+        page.reload_project_clicked.connect(
+            self.project_controller.reload_project
+        )
+        running, can_reload = self._run_state
+        page.set_running(running, can_reload)
         self.pages.addWidget(page)
         self._editor_page = page
         application = QApplication.instance()
@@ -229,16 +235,22 @@ class MainWindow(QWidget):
         apply_window_mode(self, WIZARD_MODE)
 
     def show_project_console(self):
-        """Reveal the floating console that reports build and run details."""
-        if self.active_project:
-            self.console.set_project(self.active_project)
-        self.console.reveal()
+        """Reveal the panel docked at the bottom of the editor."""
+        if not self.active_project:
+            self._set_project_status(
+                "Select a project before opening the panel.", False
+            )
+            return self.console
+        self.show_editor()
+        page = self._ensure_editor_page()
+        page.reveal_panel(TAB_TERMINAL)
         return self.console
 
     def _on_run_state_changed(self, running: bool, can_reload: bool):
+        self._run_state = (running, can_reload)
         self.console.set_running(running, can_reload)
         if self._editor_page is not None:
-            self._editor_page.set_running(running)
+            self._editor_page.set_running(running, can_reload)
 
     # Navigation
 
@@ -868,8 +880,8 @@ class MainWindow(QWidget):
                 f"Project opened, but the project list could not be refreshed: {error}",
                 success=False,
             )
-        # Opening a project drops straight into the editor; the run details are
-        # one click away in the console window.
+        # Opening a project drops straight into the editor; build and run
+        # details appear in the panel at the bottom when a run starts.
         self.show_editor()
 
     def _set_project_status(self, message: str, success: bool):
@@ -1130,7 +1142,5 @@ class MainWindow(QWidget):
         ):
             event.ignore()
             return
-        if self.console is not None:
-            self.console.close()
         self.project_controller.shutdown()
         super().closeEvent(event)
