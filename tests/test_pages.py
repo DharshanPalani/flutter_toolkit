@@ -19,179 +19,20 @@ from installer import project_manager
 from ui.pages.directory import DirectoryPage
 from ui.pages.installation import InstallationPage
 from ui.pages.project_hub import ProjectHubPage
-from ui.pages.projects import ProjectPage
 from ui.pages.requirements import RequirementsPage
 from ui.pages.settings import SettingsPage
 from ui.pages.welcome import WelcomePage
 from ui.theme import DARK_THEME, LIGHT_THEME, apply_theme
 from ui.window import MainWindow
+from ui.window_mode import EDITOR_MINIMUM_SIZE, WIZARD_SIZE
 
 
-class TestProjectPage(unittest.TestCase):
+class TestPagesAndShell(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         cls.app = QApplication.instance() or QApplication(sys.argv)
 
-    def test_workspace_actions_and_explorer_follow_selected_project(self):
-        page = ProjectPage()
-        self.assertFalse(page.open_button.isEnabled())
-        self.assertFalse(page.run_button.isEnabled())
-
-        page.set_project({
-            "name": "sample_app",
-            "path": r"D:\projects\sample_app",
-            "platforms": ["android"],
-        })
-        self.assertTrue(page.open_button.isEnabled())
-        self.assertTrue(page.run_button.isEnabled())
-        self.assertFalse(page.restart_button.isEnabled())
-        self.assertEqual(page.workspace_heading.text(), "sample_app")
-        self.assertEqual(page.workspace_hint.text(), r"D:\projects\sample_app")
-        self.assertFalse(page.reload_button.isEnabled())
-
-        page.set_running(True, True)
-        self.assertEqual(page.run_button.text(), "Stop Project")
-        self.assertTrue(page.reload_button.isEnabled())
-        self.assertTrue(page.restart_button.isEnabled())
-        self.assertFalse(page.open_button.isEnabled())
-        self.assertFalse(page.back_button.isEnabled())
-
-        page.set_running(False, False)
-        self.assertEqual(page.run_button.text(), "Run Project")
-        self.assertFalse(page.reload_button.isEnabled())
-        self.assertFalse(page.restart_button.isEnabled())
-        self.assertTrue(page.back_button.isEnabled())
-
-    def test_native_android_projects_offer_reload_but_hide_hot_restart(self):
-        page = ProjectPage()
-        page.set_project({
-            "name": "sample_android",
-            "path": r"D:\projects\sample_android",
-            "type": "android",
-            "platforms": ["android"],
-        })
-
-        self.assertTrue(page.run_button.isEnabled())
-        self.assertTrue(page.open_button.isEnabled())
-        self.assertFalse(page.reload_button.isHidden())
-        self.assertEqual(page.reload_button.text(), "Reload")
-        self.assertEqual(
-            page.reload_button.toolTip(),
-            "Rebuilds the APK and restarts the app on the emulator.",
-        )
-        self.assertFalse(page.reload_button.isEnabled())
-        self.assertTrue(page.restart_button.isHidden())
-        self.assertEqual(
-            page.output.placeholderText(),
-            "Gradle build output will appear here.",
-        )
-
-        page.set_running(True, False)
-        self.assertEqual(page.run_button.text(), "Stop Project")
-        self.assertFalse(page.reload_button.isEnabled())
-
-        page.set_execution_status("building", "Building the APK with Gradle 9.5.0...")
-        self.assertFalse(page._checklist_rows["build"][2].isHidden())
-        self.assertEqual(page._checklist_rows["build"][1].text(), "Building the APK with Gradle")
-
-        page.set_running(True, True)
-        self.assertTrue(page.reload_button.isEnabled())
-
-        page.set_execution_status("running", "Application running on emulator")
-        self.assertEqual(page.status_label.text(), "Application running on emulator")
-
-        page.set_running(False, False)
-        self.assertEqual(page.run_button.text(), "Run Project")
-        self.assertFalse(page.reload_button.isEnabled())
-        page.deleteLater()
-
-    def test_android_reload_restarts_the_checklist_and_reports_progress(self):
-        page = ProjectPage()
-        page.set_project({
-            "name": "sample_android",
-            "path": r"D:\projects\sample_android",
-            "type": "android",
-            "platforms": ["android"],
-        })
-
-        page.set_execution_status("building", "Building the APK...")
-        page.set_execution_status("installing", "Installing the application...")
-        page.set_execution_status("launching", "Launching the application...")
-        page.set_execution_status("running", "Application running on emulator")
-        self.assertEqual(list(page._checklist_rows), ["build", "install", "launch"])
-
-        page.set_execution_status("reloading", "Reloading the Android app...")
-        self.assertEqual(list(page._checklist_rows), ["reload"])
-        marker, label, activity = page._checklist_rows["reload"]
-        self.assertEqual(label.text(), "Reloading the app on the emulator")
-        self.assertFalse(activity.isHidden())
-        self.assertIn("#2563EB", page.status_label.styleSheet())
-        self.assertEqual(page.status_label.text(), "Reloading the Android app...")
-
-        page.set_execution_status("building", "Building the APK with Gradle 9.5.0...")
-        self.assertEqual(list(page._checklist_rows), ["reload", "build"])
-        self.assertEqual(page.checklist_layout.count(), 2)
-        self.assertEqual(page._checklist_rows["reload"][0].text(), "✓")
-        self.assertFalse(page._checklist_rows["build"][2].isHidden())
-
-        page.set_execution_status("running", "Application reloaded on emulator")
-        self.assertEqual(page._checklist_rows["build"][0].text(), "✓")
-        self.assertIn("#15803D", page.status_label.styleSheet())
-        self.assertEqual(page.status_label.text(), "Application reloaded on emulator")
-        page.deleteLater()
-
-    def test_execution_status_shows_activity_and_failure_clearly(self):
-        page = ProjectPage()
-        page.set_project({
-            "name": "sample_app",
-            "path": r"D:\projects\sample_app",
-            "platforms": ["android"],
-        })
-
-        page.set_running(True, False)
-        page.set_execution_status("building", "Building Flutter project...")
-        self.assertEqual(page.run_button.text(), "Cancel Run")
-        self.assertEqual(page.status_label.text(), "Building Flutter project...")
-        self.assertFalse(page.checklist.isHidden())
-        self.assertFalse(page._checklist_rows["build"][2].isHidden())
-        self.assertIn("elapsed", page.elapsed_label.text())
-
-        page.set_running(True, True)
-        self.assertEqual(page.run_button.text(), "Stop Project")
-        page.set_running(False, False)
-        page.set_execution_status("failed", "Build failed")
-        self.assertTrue(page._checklist_rows["build"][2].isHidden())
-        self.assertEqual(page.status_label.text(), "Build failed")
-
-    def test_run_checklist_keeps_completed_steps_and_finishes_without_loading(self):
-        page = ProjectPage()
-        page.set_project({
-            "name": "sample_app",
-            "path": r"D:\projects\sample_app",
-            "platforms": ["android"],
-        })
-
-        page.set_execution_status("starting_emulator", "Starting Android emulator...")
-        page.set_execution_status("waiting_for_device", "Waiting for emulator...")
-        page.set_execution_status("building", "Building Flutter project...")
-        page.set_execution_status("installing", "Installing application...")
-        page.set_execution_status("launching", "Launching application...")
-        page.set_execution_status("running", "Application running on emulator")
-
-        self.assertEqual(
-            list(page._checklist_rows),
-            ["emulator", "boot", "build", "install", "launch"],
-        )
-        for key in ("emulator", "boot", "build", "install", "launch"):
-            marker, label, activity = page._checklist_rows[key]
-            self.assertEqual(marker.text(), "✓")
-            self.assertIn("#15803D", label.styleSheet())
-            self.assertTrue(activity.isHidden())
-        self.assertEqual(page.status_label.text(), "Application running on emulator")
-        self.assertIn("#15803D", page.status_label.styleSheet())
-        self.assertFalse(page._execution_active)
-        page.deleteLater()
 
     def test_hub_lists_projects_and_opens_clicked_item(self):
         page = ProjectHubPage()
@@ -230,10 +71,10 @@ class TestProjectPage(unittest.TestCase):
                     tuple(project["platforms"]),
                 )
 
-            self.assertIs(
-                window.pages.currentWidget(),
-                window.project_page,
-            )
+            self.assertIsNotNone(window._editor_page)
+            self.assertIs(window.pages.currentWidget(), window._editor_page)
+            self.assertEqual(window._editor_page.project_label.text(), "sample_app")
+            self.assertEqual(window.console.project, project)
             self.assertEqual(window.project_controller.project, project)
             active_item = window.project_hub_page.project_list.currentItem()
             self.assertIsNotNone(active_item)
@@ -323,29 +164,92 @@ class TestProjectPage(unittest.TestCase):
             finally:
                 window.close()
 
-    def test_main_window_cannot_be_resized_maximized_or_fullscreened(self):
+    def test_window_is_resizable_and_grows_when_the_editor_opens(self):
+        project = {
+            "name": "sample_app",
+            "path": tempfile.gettempdir(),
+            "platforms": [],
+        }
         with patch("ui.window.get_completed_installation", return_value=None):
             window = MainWindow()
-            try:
-                window.show()
-                self.app.processEvents()
+        try:
+            window.show()
+            self.app.processEvents()
 
-                self.assertEqual(window.minimumSize(), QSize(900, 560))
-                self.assertEqual(window.maximumSize(), QSize(900, 560))
-                self.assertFalse(
-                    window.windowFlags() & Qt.WindowType.WindowMaximizeButtonHint
-                )
+            # The wizard keeps its compact layout but is no longer locked.
+            self.assertEqual(window.minimumSize(), WIZARD_SIZE)
+            self.assertFalse(window.maximumSize() == WIZARD_SIZE)
+            self.assertTrue(
+                window.windowFlags() & Qt.WindowType.WindowMaximizeButtonHint
+            )
 
-                window.resize(1100, 700)
-                self.assertEqual(window.size(), QSize(900, 560))
+            window.resize(1100, 700)
+            self.assertEqual(window.size(), QSize(1100, 700))
 
-                window.showFullScreen()
-                self.app.processEvents()
-                self.assertFalse(window.isFullScreen())
-                self.assertFalse(window.isMaximized())
-                self.assertEqual(window.size(), QSize(900, 560))
-            finally:
-                window.close()
+            window.showFullScreen()
+            self.app.processEvents()
+            self.assertTrue(window.isFullScreen())
+            window.showNormal()
+            self.app.processEvents()
+
+            # Opening a project hands the window over to the editor shell.
+            window.active_project = project
+            window.show_editor()
+            self.app.processEvents()
+            self.assertEqual(window.minimumSize(), EDITOR_MINIMUM_SIZE)
+            self.assertGreaterEqual(window.width(), EDITOR_MINIMUM_SIZE.width())
+            self.assertGreaterEqual(window.height(), EDITOR_MINIMUM_SIZE.height())
+
+            window.leave_editor()
+            self.assertIs(window.pages.currentWidget(), window.project_hub_page)
+            self.assertEqual(window.minimumSize(), WIZARD_SIZE)
+        finally:
+            window.close()
+
+    def test_run_signals_reach_the_console_window_and_the_editor(self):
+        project = {
+            "name": "sample_app",
+            "path": tempfile.gettempdir(),
+            "platforms": ["android"],
+        }
+        with patch("ui.window.get_completed_installation", return_value=None):
+            window = MainWindow()
+        try:
+            window.active_project = project
+            window.show_editor()
+            window.show_project_console()
+            self.app.processEvents()
+            self.assertTrue(window.console.isVisible())
+            self.assertIn("sample_app", window.console.windowTitle())
+
+            window.project_controller.run_state_changed.emit(True, True)
+            self.assertEqual(
+                window.console.controls.run_button.text(), "Stop Project"
+            )
+            self.assertEqual(window._editor_page.run_button.text(), "Stop")
+
+            window.project_controller.run_status_changed.emit(
+                "building", "Building Flutter project..."
+            )
+            self.assertEqual(
+                window.console.status_panel.status_label.text(),
+                "Building Flutter project...",
+            )
+            self.assertIn("build", window.console.checklist.rows)
+
+            window.project_controller.output_received.emit("flutter run\n")
+            self.assertIn("flutter run", window.console.output_console.text)
+
+            window.project_controller.status_changed.emit("Project selected.", True)
+            self.assertEqual(
+                window.console.status_panel.status_label.text(), "Project selected."
+            )
+
+            window.project_controller.run_state_changed.emit(False, False)
+            self.assertEqual(window._editor_page.run_button.text(), "Run")
+        finally:
+            window.close()
+            self.app.processEvents()
 
     def test_welcome_install_button_is_centered_and_content_has_insets(self):
         page = WelcomePage()
@@ -656,6 +560,10 @@ class TestProjectPage(unittest.TestCase):
             self.assertIn(
                 "background-color: #1F1F23;",
                 window.project_hub_page.styleSheet(),
+            )
+            self.assertIn(
+                "background-color: #202B3C;",
+                window.console.styleSheet(),
             )
             self.assertIn(
                 "selection-background-color: #24364F;",

@@ -61,6 +61,11 @@ _STYLE_COLOR = re.compile(
 _HEX_COLOR = re.compile(r"#[0-9A-Fa-f]{6}")
 
 
+def current_theme() -> str:
+    """Return the theme that was last applied with :func:`apply_theme`."""
+    return _current_theme
+
+
 def load_theme() -> str:
     from PySide6.QtCore import QSettings
 

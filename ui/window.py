@@ -2,7 +2,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, Qt, QTimer
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QStackedWidget, QMessageBox,
@@ -11,16 +11,17 @@ from PySide6.QtWidgets import (
 )
 
 from app_config import get_logo_path
-from ui.theme import apply_theme, set_widget_stylesheet
+from ui.theme import DARK_THEME, apply_theme, current_theme, set_widget_stylesheet
 from ui.pages.welcome import WelcomePage
 from ui.pages.directory import DirectoryPage, _default_install_path
 from ui.pages.requirements import RequirementsPage
 from ui.pages.installation import InstallationPage
-from ui.pages.projects import ProjectPage
 from ui.pages.project_hub import ProjectHubPage
 from ui.pages.settings import SettingsPage
 from ui.project_controller import ProjectController
 from ui.update_workers import InstallerDownloadWorker, UpdateCheckWorker
+from ui.window_mode import EDITOR_MODE, WIZARD_MODE, apply_window_mode
+from ui.windows.project_console import ProjectConsoleWindow
 
 from installer.stages import (
     system_check, prepare, android_tools, android_sdk,
@@ -40,8 +41,6 @@ class MainWindow(QWidget):
 
         self.setWindowTitle("Flutter Toolkit")
         self.setWindowIcon(QIcon(str(get_logo_path())))
-        self.setWindowFlag(Qt.WindowType.WindowMaximizeButtonHint, False)
-        self.setFixedSize(900, 560)
 
         self.installation_path = _default_install_path()
         self.installed_environment = None
@@ -55,6 +54,9 @@ class MainWindow(QWidget):
         self._update_download_error = None
         self._update_download_cancelled = False
         self.project_controller = ProjectController(self)
+        self.active_project: dict | None = None
+        self._editor_page = None
+        self.console = None
 
         self.setup_ui()
         self.connect_signals()
@@ -74,12 +76,6 @@ class MainWindow(QWidget):
         if getattr(sys, "frozen", False):
             QTimer.singleShot(1500, self.check_for_updates)
 
-    def changeEvent(self, event):
-        if event.type() == QEvent.Type.WindowStateChange:
-            if self.isFullScreen() or self.isMaximized():
-                self.showNormal()
-        super().changeEvent(event)
-
     def setup_ui(self):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -92,7 +88,6 @@ class MainWindow(QWidget):
         self.installation_page = InstallationPage()
         self.project_hub_page = ProjectHubPage()
         self.settings_page = SettingsPage()
-        self.project_page = ProjectPage()
 
         self.pages.addWidget(self.welcome_page)
         self.pages.addWidget(self.directory_page)
@@ -100,9 +95,13 @@ class MainWindow(QWidget):
         self.pages.addWidget(self.installation_page)
         self.pages.addWidget(self.project_hub_page)
         self.pages.addWidget(self.settings_page)
-        self.pages.addWidget(self.project_page)
 
         layout.addWidget(self.pages)
+
+        # The run/build details live in their own window so the editor can use
+        # the full main window.
+        self.console = ProjectConsoleWindow(self)
+        apply_window_mode(self, WIZARD_MODE)
 
     def connect_signals(self):
         self.welcome_page.install_clicked.connect(
@@ -152,39 +151,94 @@ class MainWindow(QWidget):
         self.settings_page.reset_emulator_requested.connect(
             self.reset_emulator
         )
-        self.project_page.back_clicked.connect(
-            self.show_project_hub
-        )
-        self.project_page.open_project_clicked.connect(
-            self.open_project
-        )
-        self.project_page.run_project_clicked.connect(
-            self.run_project
-        )
-        self.project_page.reload_project_clicked.connect(
-            self.project_controller.reload_project
-        )
-        self.project_page.restart_project_clicked.connect(
-            self.project_controller.restart_project
-        )
         self.project_controller.status_changed.connect(self._set_project_status)
         self.project_controller.run_status_changed.connect(
-            self.project_page.set_execution_status
+            self.console.set_execution_status
         )
         self.project_controller.output_received.connect(
-            self.project_page.append_output
+            self.console.append_output
         )
         self.project_controller.project_created.connect(
             self.on_project_created
         )
         self.project_controller.run_state_changed.connect(
-            self.project_page.set_running
+            self._on_run_state_changed
         )
+
+        self.console.run_project_clicked.connect(self.run_project)
+        self.console.reload_project_clicked.connect(
+            self.project_controller.reload_project
+        )
+        self.console.restart_project_clicked.connect(
+            self.project_controller.restart_project
+        )
+        self.console.open_project_clicked.connect(self.open_project)
+        self.console.open_editor_clicked.connect(self.show_editor)
 
     def _apply_theme(self, theme: str):
         application = QApplication.instance()
         if application:
             apply_theme(application, theme)
+        if self._editor_page is not None:
+            self._editor_page.refresh_theme(theme == DARK_THEME)
+
+    # Editor
+
+    def _ensure_editor_page(self):
+        """Create the editor page on first use so startup stays unchanged."""
+        if self._editor_page is not None:
+            return self._editor_page
+        from ui.pages.editor import EditorPage
+
+        page = EditorPage()
+        page.back_clicked.connect(self.leave_editor)
+        page.show_console_clicked.connect(self.show_project_console)
+        page.run_project_clicked.connect(self.run_project)
+        page.open_project_clicked.connect(self.open_project)
+        self.pages.addWidget(page)
+        self._editor_page = page
+        application = QApplication.instance()
+        if application:
+            application_theme = current_theme()
+            page.refresh_theme(application_theme == DARK_THEME)
+            apply_theme(application, application_theme, page)
+        return page
+
+    def show_editor(self):
+        if not self.active_project:
+            self.console.set_status(
+                "Select a project before editing its files.",
+                success=False,
+            )
+            return
+        page = self._ensure_editor_page()
+        page.set_project(self.active_project)
+        self.pages.setCurrentWidget(page)
+        apply_window_mode(self, EDITOR_MODE)
+        current_tab = page.current_tab()
+        if current_tab is not None:
+            current_tab.focus_editor()
+        else:
+            page.file_tree.setFocus()
+
+    def leave_editor(self):
+        if self._editor_page is not None:
+            if not self._editor_page.confirm_discard_changes("leave the editor"):
+                return
+        self.show_project_hub()
+        apply_window_mode(self, WIZARD_MODE)
+
+    def show_project_console(self):
+        """Reveal the floating console that reports build and run details."""
+        if self.active_project:
+            self.console.set_project(self.active_project)
+        self.console.reveal()
+        return self.console
+
+    def _on_run_state_changed(self, running: bool, can_reload: bool):
+        self.console.set_running(running, can_reload)
+        if self._editor_page is not None:
+            self._editor_page.set_running(running)
 
     # Navigation
 
@@ -505,9 +559,14 @@ class MainWindow(QWidget):
             )
             projects = []
         self.project_controller.set_project(None)
-        self.project_page.set_project(None)
+        self.console.set_project(None)
+        self.console.clear_output()
+        self.active_project = None
+        if self._editor_page is not None:
+            self._editor_page.set_project(None)
         self.project_hub_page.set_projects(projects)
         self.pages.setCurrentWidget(self.project_hub_page)
+        apply_window_mode(self, WIZARD_MODE)
 
     def _prompt_new_project(self) -> tuple[str, str, str | None] | None:
         dialog = QDialog(self)
@@ -792,24 +851,29 @@ class MainWindow(QWidget):
         self._select_project(project)
 
     def _select_project(self, project: dict):
+        self.active_project = project
         self.project_controller.set_project(project)
-        self.project_page.set_project(project)
-        self.project_page.clear_output()
-        self.project_page.set_status("Project selected.", success=True)
+        self.console.set_project(project)
+        self.console.clear_output()
+        self.console.set_status("Project selected.", success=True)
+        if self._editor_page is not None:
+            self._editor_page.set_project(project)
         try:
             self.project_hub_page.set_projects(
                 project_state.get_projects(),
                 active_project=project,
             )
         except (OSError, ValueError) as error:
-            self.project_page.set_status(
+            self.console.set_status(
                 f"Project opened, but the project list could not be refreshed: {error}",
                 success=False,
             )
-        self.pages.setCurrentWidget(self.project_page)
+        # Opening a project drops straight into the editor; the run details are
+        # one click away in the console window.
+        self.show_editor()
 
     def _set_project_status(self, message: str, success: bool):
-        self.project_page.set_status(message, success)
+        self.console.set_status(message, success)
         if self.pages.currentWidget() is self.project_hub_page:
             self.project_hub_page.set_status(message, success)
 
@@ -817,18 +881,26 @@ class MainWindow(QWidget):
         try:
             self.project_controller.open_project_in_vscode()
         except (OSError, RuntimeError, ValueError) as error:
-            self.project_page.set_status(str(error), success=False)
+            self.console.set_status(str(error), success=False)
 
     def run_project(self):
+        if not self.active_project:
+            self.console.set_status(
+                "Select a project before running it.",
+                success=False,
+            )
+            self.console.reveal()
+            return
+        self.console.reveal()
         try:
             self.project_controller.run_project(self._choose_avd)
         except (OSError, RuntimeError, ValueError) as error:
-            self.project_page.append_output(f"\n[Run] {error}\n")
-            self.project_page.set_execution_status(
+            self.console.append_output(f"\n[Run] {error}\n")
+            self.console.set_execution_status(
                 "failed",
                 "Failed to run project",
             )
-            self.project_page.set_running(False, False)
+            self.console.set_running(False, False)
 
     def _choose_avd(self, avds: list[str]) -> str | None:
         if len(avds) == 1:
@@ -1053,5 +1125,12 @@ class MainWindow(QWidget):
             self.worker = None
 
     def closeEvent(self, event):
+        if self._editor_page is not None and not self._editor_page.confirm_discard_changes(
+            "close Flutter Toolkit"
+        ):
+            event.ignore()
+            return
+        if self.console is not None:
+            self.console.close()
         self.project_controller.shutdown()
         super().closeEvent(event)
