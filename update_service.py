@@ -2,10 +2,12 @@ import hashlib
 import json
 import os
 import re
+import ssl
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
+from urllib.error import URLError
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
@@ -18,6 +20,14 @@ _INSTALLER_PATTERN = re.compile(
 )
 _MAX_INSTALLER_SIZE = 1024 * 1024 * 1024
 _USER_AGENT = "FlutterToolkit-Updater"
+_CERTIFICATE_ERROR_HELP = (
+    "The HTTPS certificate for the update server could not be verified on this "
+    "system. This usually means the CA certificate bundle or the Windows "
+    "certificate store is not available to the application, or that a proxy, "
+    "antivirus, or firewall is inspecting the connection. You can keep using "
+    "Flutter Toolkit and download updates manually from the GitHub releases "
+    "page."
+)
 
 
 @dataclass(frozen=True)
@@ -42,6 +52,64 @@ def _version_key(version: str) -> tuple[int, ...]:
     return parts + (0,) * (4 - len(parts))
 
 
+def _certifi_bundle_path() -> str | None:
+    """Return the certifi CA bundle path when that optional package is bundled."""
+    try:
+        import certifi
+    except ImportError:
+        return None
+
+    bundle_path = Path(certifi.where())
+    return str(bundle_path) if bundle_path.is_file() else None
+
+
+def _ssl_contexts() -> list[ssl.SSLContext]:
+    """Build the TLS contexts used for update requests, most trusted first.
+
+    Windows machines -- and frozen builds in particular -- can end up with an
+    OpenSSL that cannot read the Windows certificate store. That surfaces as
+    ``CERTIFICATE_VERIFY_FAILED: unable to get local issuer certificate``. The
+    system store is tried first, then the certifi bundle (bundled with the
+    packaged app) so verification keeps working on those machines. Verification
+    is never disabled.
+    """
+    contexts: list[ssl.SSLContext] = []
+
+    system_context = ssl.create_default_context()
+    try:
+        # Explicitly (re)load the OS trust store; harmless when already loaded.
+        system_context.load_default_certs(ssl.Purpose.SERVER_AUTH)
+    except (OSError, ssl.SSLError):
+        pass
+    contexts.append(system_context)
+
+    bundle_path = _certifi_bundle_path()
+    if bundle_path:
+        try:
+            contexts.append(ssl.create_default_context(cafile=bundle_path))
+        except (OSError, ssl.SSLError):
+            pass
+
+    return contexts
+
+
+def _urlopen(request: Request, timeout: float):
+    """Open ``request`` retrying with the next trusted CA bundle on cert errors."""
+    last_error: ssl.SSLCertVerificationError | None = None
+    for context in _ssl_contexts():
+        try:
+            return urlopen(request, timeout=timeout, context=context)
+        except ssl.SSLCertVerificationError as error:
+            last_error = error
+        except URLError as error:
+            if isinstance(error.reason, ssl.SSLCertVerificationError):
+                last_error = error.reason
+                continue
+            raise
+
+    raise RuntimeError(_CERTIFICATE_ERROR_HELP) from last_error
+
+
 def check_for_update(repository: str, current_version: str) -> ReleaseUpdate | None:
     if not _REPOSITORY_PATTERN.fullmatch(repository):
         raise ValueError("Update repository must use the owner/repository format.")
@@ -55,7 +123,7 @@ def check_for_update(repository: str, current_version: str) -> ReleaseUpdate | N
             "User-Agent": _USER_AGENT,
         },
     )
-    with urlopen(request, timeout=10) as response:
+    with _urlopen(request, timeout=10) as response:
         release = json.load(response)
 
     if not isinstance(release, dict):
@@ -156,7 +224,7 @@ def download_installer(
         digest = hashlib.sha256()
         downloaded = 0
         with os.fdopen(file_descriptor, "wb") as target:
-            with urlopen(request, timeout=30) as response:
+            with _urlopen(request, timeout=30) as response:
                 final_url = urlparse(response.geturl())
                 if (
                     final_url.scheme != "https"

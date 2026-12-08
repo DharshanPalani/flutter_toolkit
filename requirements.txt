@@ -1,1 +1,5 @@
 PySide6
+# CA certificate bundle for HTTPS update checks. It is bundled into the frozen
+# app so certificate verification keeps working on machines whose Windows trust
+# store is not readable by the bundled OpenSSL.
+certifi>=2023.7.22

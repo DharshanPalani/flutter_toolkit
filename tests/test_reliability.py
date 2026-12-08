@@ -376,6 +376,7 @@ class TestReliability(unittest.TestCase):
                 raise AssertionError(f"Unexpected cmd: {args}")
 
             with patch("installer.stages.verification._run_cmd", side_effect=fake_run_cmd), \
+                 patch("installer.stages.verification.RUN_TEST_PROJECT_BUILD", True), \
                  patch("installer.stages.vscode.find_vscode_cli", return_value=fake_code), \
                  patch("installer.stages.vscode.list_installed_extensions", return_value={"dart-code.flutter", "dart-code.dart-code"}), \
                  patch("installer.stages.android_sdk.find_java_home", return_value=r"C:\Program Files\Java\jdk-21"), \

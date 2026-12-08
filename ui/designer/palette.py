@@ -16,6 +16,24 @@ _DESIGNER_LIGHT = {
     "device_text": "#6B6B72",
     "device_nav": "#C9C9CE",
     "component_glyph": "#7A7A82",
+    # The views drawn on the device screen. They mimic the stock Material widgets
+    # of a plain Android application, so they are greys plus one accent, never
+    # saturated decoration.
+    "component_text": "#212121",
+    "component_hint": "#9E9E9E",
+    "control_fill": "#F5F5F7",
+    "control_border": "#C7C7CE",
+    "button_fill": "#E7E7EC",
+    "button_border": "#C7C7CE",
+    "button_text": "#212121",
+    "button_disabled_fill": "#F2F2F5",
+    "button_disabled_text": "#A8A8B0",
+    "image_fill": "#F0F0F3",
+    "image_border": "#C7C7CE",
+    "image_glyph": "#B4B4BC",
+    "container_fill": "#FAFAFB",
+    "container_border": "#DBDBE1",
+    "container_label": "#A8A8B0",
 }
 
 _DESIGNER_DARK = {
@@ -25,6 +43,21 @@ _DESIGNER_DARK = {
     "device_text": "#8A8A91",
     "device_nav": "#4A4A50",
     "component_glyph": "#9A9AA2",
+    "component_text": "#E4E4E7",
+    "component_hint": "#8A8A91",
+    "control_fill": "#2A2A30",
+    "control_border": "#4A4A50",
+    "button_fill": "#33333A",
+    "button_border": "#4A4A50",
+    "button_text": "#E4E4E7",
+    "button_disabled_fill": "#26262B",
+    "button_disabled_text": "#6B6B72",
+    "image_fill": "#232327",
+    "image_border": "#4A4A50",
+    "image_glyph": "#6B6B72",
+    "container_fill": "#202024",
+    "container_border": "#3A3A40",
+    "container_label": "#6B6B72",
 }
 
 

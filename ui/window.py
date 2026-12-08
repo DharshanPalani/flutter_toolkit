@@ -23,6 +23,9 @@ from ui.update_workers import InstallerDownloadWorker, UpdateCheckWorker
 from ui.window_mode import EDITOR_MODE, WIZARD_MODE, apply_window_mode
 from ui.editor.panel import TAB_TERMINAL, EditorPanel
 
+# `vscode` is imported for the VS Code installation stage. That stage is
+# currently disabled in `_build_install_stages()`; the import (and the stage
+# module in installer/stages/vscode.py) is kept so it can be re-enabled.
 from installer.stages import (
     system_check, prepare, android_tools, android_sdk,
     flutter, vscode, emulator, verification
@@ -1029,6 +1032,25 @@ class MainWindow(QWidget):
         msg_box = self._build_env_conflict_dialog(conflicts)
         return msg_box.exec() == QMessageBox.StandardButton.Yes
 
+    def _build_install_stages(self) -> list[tuple[str, object]]:
+        """Return the ordered installation stages used by the installer.
+
+        The Visual Studio Code stage is intentionally disabled: it downloads and
+        silently installs VS Code plus the Flutter & Dart extensions, which
+        takes a long time and most users already have an editor set up. The
+        stage implementation is untouched in ``installer/stages/vscode.py`` --
+        uncomment the entry below to run it again.
+        """
+        return [
+            ("Preparing directories", prepare.run),
+            ("Android command-line tools", android_tools.run),
+            ("Flutter SDK", flutter.run),
+            ("Android SDK packages", android_sdk.run),
+            # ("Visual Studio Code", vscode.run),
+            ("Android Emulator", emulator.run),
+            ("Final Verification", verification.run),
+        ]
+
     def start_installation(self):
         if self.worker is not None and self.worker.isRunning():
             return
@@ -1053,7 +1075,11 @@ class MainWindow(QWidget):
             "root_path": self.installation_path,
             "configure_env": True,
             "check_registry_env": True,
-            "run_test_build": True,
+            # The optional end-to-end test build is disabled to keep the
+            # installation fast. Re-enable it by uncommenting the line below
+            # after setting installer.stages.verification.RUN_TEST_PROJECT_BUILD
+            # back to True.
+            # "run_test_build": True,
             "recreate_on_migration_failure": self.recreate_on_migration_failure,
         }
         try:
@@ -1064,15 +1090,7 @@ class MainWindow(QWidget):
             page.start_button.setText("Retry")
             return
 
-        stages = [
-            ("Preparing directories", prepare.run),
-            ("Android command-line tools", android_tools.run),
-            ("Flutter SDK", flutter.run),
-            ("Android SDK packages", android_sdk.run),
-            ("Visual Studio Code", vscode.run),
-            ("Android Emulator", emulator.run),
-            ("Final Verification", verification.run),
-        ]
+        stages = self._build_install_stages()
 
         self.worker = InstallWorker(config, stages, parent=self)
         self.worker.progress_changed.connect(self.on_worker_progress)

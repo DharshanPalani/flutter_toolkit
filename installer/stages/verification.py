@@ -16,6 +16,16 @@ _LICENSE_ISSUE_RE = re.compile(
     re.IGNORECASE,
 )
 
+# The end-to-end "does Flutter really build an app" check costs several minutes
+# on every machine: it runs `flutter create` and then a full `flutter build
+# apk --debug` on a throwaway project. It is therefore switched off by default
+# and the installer no longer asks for it (see `run_test_build` below).
+#
+# The implementation is kept intact in `_verify_test_project_build` so the check
+# can be restored at any time by setting this flag to True and passing
+# `"run_test_build": True` in the install config (see ui/window.py).
+RUN_TEST_PROJECT_BUILD = False
+
 
 def _run_cmd(args: list[str], env: dict, timeout: int = 180, cwd: Path | None = None) -> subprocess.CompletedProcess:
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -339,10 +349,12 @@ def evaluate_environment(
         adb_msg = adb_res.stdout.strip().splitlines()[0] if adb_ok and adb_res.stdout.strip() else "ADB ready"
     add("ADB", adb_ok, adb_msg)
 
-    # VS Code & Extensions
+    # VS Code & Extensions (informational only: the installer no longer
+    # installs VS Code or its Flutter/Dart extensions, so this check must never
+    # block an installation on machines without VS Code)
     code_cli = vscode.find_vscode_cli()
     vscode_ok = False
-    vscode_msg = "VS Code not found"
+    vscode_msg = "VS Code not installed (optional)"
     if code_cli:
         try:
             exts = vscode.list_installed_extensions(code_cli)
@@ -354,7 +366,7 @@ def evaluate_environment(
                 vscode_msg = f"Missing extensions: {', '.join(missing)}"
         except Exception as err:
             vscode_msg = str(err)
-    add("VS Code & Extensions", vscode_ok, vscode_msg)
+    add("VS Code & Extensions", vscode_ok, vscode_msg, optional=True)
 
     # Android Emulator (optional when skipped due to hardware/RAM)
     if config.get("emulator_skipped"):
@@ -407,7 +419,10 @@ def run(config: dict, on_progress=None) -> dict:
         get_logger().info("flutter doctor -v output:\n%s", doctor_res.stdout)
 
         test_build_result = None
-        if config.get("run_test_build", False):
+        # Disabled by default: creating a throwaway Flutter project and building
+        # a debug APK adds several minutes to every installation. The full
+        # implementation is still available in _verify_test_project_build above.
+        if RUN_TEST_PROJECT_BUILD and config.get("run_test_build", False):
             if on_progress:
                 on_progress("Creating and building minimal Flutter test project...", 55)
             test_build_result = _verify_test_project_build(
@@ -429,7 +444,9 @@ def run(config: dict, on_progress=None) -> dict:
             env,
             test_build_result=test_build_result,
         )
-        all_passed = all(item["passed"] for item in results)
+        all_passed = all(
+            item["passed"] or item.get("optional") for item in results
+        )
 
         if on_progress:
             on_progress(
@@ -437,7 +454,10 @@ def run(config: dict, on_progress=None) -> dict:
                 100,
             )
 
-        failed_names = [item["name"] for item in results if not item["passed"]]
+        failed_names = [
+            item["name"] for item in results
+            if not item["passed"] and not item.get("optional")
+        ]
         summary = (
             "All environment checks passed. You are ready to build Flutter apps."
             if all_passed

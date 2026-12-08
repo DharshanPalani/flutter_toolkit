@@ -176,6 +176,84 @@ class TestStage9(unittest.TestCase):
                 self.assertFalse(res["success"])
                 self.assertIn("Android Licenses", res["message"])
 
+    def test_verification_skips_test_project_build_by_default(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._create_fake_layout(root, with_emulator=True)
+
+            doctor_stdout = (
+                "[√] Flutter (Channel stable, 3.50.1)\n"
+                "[√] Android toolchain - develop for Android devices\n"
+            )
+            invoked = []
+
+            def fake_run_cmd(args, env, timeout=180):
+                invoked.append(args)
+                exe = Path(args[0]).name.lower()
+                if exe == "flutter.bat":
+                    return subprocess.CompletedProcess(args, 0, stdout=doctor_stdout)
+                if exe == "dart.bat":
+                    return subprocess.CompletedProcess(args, 0, stdout="Dart SDK version: 3.14.0")
+                if exe == "adb.exe":
+                    return subprocess.CompletedProcess(args, 0, stdout="Android Debug Bridge version 1.0.41")
+                if exe == "emulator.exe":
+                    return subprocess.CompletedProcess(args, 0, stdout="flutter_emulator\n")
+                raise AssertionError(f"Unexpected cmd: {args}")
+
+            with patch("installer.stages.verification._run_cmd", side_effect=fake_run_cmd), \
+                 patch("installer.stages.vscode.find_vscode_cli", return_value=None), \
+                 patch("installer.stages.verification.emulator.list_avds_via_avdmanager", return_value={"avds": [{"name": "flutter_emulator"}], "unloaded": []}), \
+                 patch("installer.stages.android_sdk.find_java_home", return_value=r"C:\Program Files\Java\jdk-21"), \
+                 patch("installer.stages.flutter.find_git_dir", return_value=r"C:\Program Files\Git\cmd"):
+                res = verification.run({
+                    "root_path": str(root),
+                    "ndk_version": "28.2.13676358",
+                    "run_test_build": True,
+                })
+                self.assertTrue(res["success"], res["message"])
+                items = {i["name"]: i for i in res["data"]["verification_results"]}
+                self.assertNotIn("Flutter Test Build", items)
+                self.assertFalse(any(
+                    len(cmd) > 2 and Path(cmd[0]).name.lower() == "flutter.bat" and cmd[1] in {"create", "build"}
+                    for cmd in invoked
+                ))
+
+    def test_verification_treats_vscode_as_optional(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._create_fake_layout(root, with_emulator=True)
+
+            doctor_stdout = (
+                "[√] Flutter (Channel stable, 3.50.1)\n"
+                "[√] Android toolchain - develop for Android devices\n"
+            )
+
+            def fake_run_cmd(args, env, timeout=180):
+                exe = Path(args[0]).name.lower()
+                if exe == "flutter.bat":
+                    return subprocess.CompletedProcess(args, 0, stdout=doctor_stdout)
+                if exe == "dart.bat":
+                    return subprocess.CompletedProcess(args, 0, stdout="Dart SDK version: 3.14.0")
+                if exe == "adb.exe":
+                    return subprocess.CompletedProcess(args, 0, stdout="Android Debug Bridge version 1.0.41")
+                if exe == "emulator.exe":
+                    return subprocess.CompletedProcess(args, 0, stdout="flutter_emulator\n")
+                raise AssertionError(f"Unexpected cmd: {args}")
+
+            with patch("installer.stages.verification._run_cmd", side_effect=fake_run_cmd), \
+                 patch("installer.stages.vscode.find_vscode_cli", return_value=None), \
+                 patch("installer.stages.verification.emulator.list_avds_via_avdmanager", return_value={"avds": [{"name": "flutter_emulator"}], "unloaded": []}), \
+                 patch("installer.stages.android_sdk.find_java_home", return_value=r"C:\Program Files\Java\jdk-21"), \
+                 patch("installer.stages.flutter.find_git_dir", return_value=r"C:\Program Files\Git\cmd"):
+                res = verification.run({"root_path": str(root), "ndk_version": "28.2.13676358"})
+                self.assertTrue(res["success"], res["message"])
+                vscode_item = next(
+                    i for i in res["data"]["verification_results"]
+                    if i["name"] == "VS Code & Extensions"
+                )
+                self.assertTrue(vscode_item["optional"])
+                self.assertFalse(vscode_item["passed"])
+
     def test_installation_page_renders_verification_results(self):
         window = MainWindow()
         window.show_installation()

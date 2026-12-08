@@ -5,7 +5,7 @@ explorer's flat rows - full-width hover, a single accent marker and one elided
 label - instead of Qt's rounded item highlight.
 """
 
-from PySide6.QtCore import QPointF, QRect, QRectF, QSize, Qt
+from PySide6.QtCore import QPointF, QRect, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import (
     QFrame,
@@ -177,7 +177,13 @@ def _paint_glyph(
 
 
 class ComponentPalette(QWidget):
-    """Left sidebar listing the Android views that can be placed on a layout."""
+    """Left sidebar listing the Android views that can be placed on a layout.
+
+    Clicking a row asks for one more of that view: the palette never creates
+    anything itself, it only announces what the user picked.
+    """
+
+    component_activated = Signal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -228,6 +234,7 @@ class ComponentPalette(QWidget):
         self._delegate = ComponentDelegate(self.list)
         self.list.setItemDelegate(self._delegate)
         self._populate()
+        self.list.itemClicked.connect(self._on_item_clicked)
         layout.addWidget(self.list, 1)
 
     def _populate(self) -> None:
@@ -238,6 +245,11 @@ class ComponentPalette(QWidget):
             item.setData(Qt.ItemDataRole.ToolTipRole, spec.summary)
             item.setSizeHint(QSize(0, ROW_HEIGHT))
             self.list.addItem(item)
+
+    def _on_item_clicked(self, item: QListWidgetItem) -> None:
+        component_id = item.data(COMPONENT_ID_ROLE)
+        if component_id:
+            self.component_activated.emit(str(component_id))
 
     # Content and state
 
