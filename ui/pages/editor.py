@@ -502,6 +502,7 @@ class EditorPage(QWidget):
         )
         tab.cursor_position_changed.connect(self._update_status)
         tab.mode_changed.connect(self._on_tab_mode_changed)
+        tab.notice_requested.connect(self._set_notice)
         self.tabs.setCurrentWidget(tab)
         tab.focus_editor()
         self._set_notice(f"Opened {tab.file_name}.", True)

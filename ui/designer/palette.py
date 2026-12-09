@@ -34,6 +34,16 @@ _DESIGNER_LIGHT = {
     "container_fill": "#FAFAFB",
     "container_border": "#DBDBE1",
     "container_label": "#A8A8B0",
+    # Interaction affordances: the faint outline under the pointer, the square
+    # handles of the selection and the line a drop would land on. All three are
+    # derived from the accent so they read as one idea - "this is the thing you
+    # are about to change".
+    "hover_outline": "#9AB4E4",
+    "handle_fill": "#FFFFFF",
+    "handle_border": "#2563EB",
+    "drop_indicator": "#2563EB",
+    "drop_target": "#DCE6F8",
+    "canvas_caption": "#8C8C8C",
 }
 
 _DESIGNER_DARK = {
@@ -58,6 +68,12 @@ _DESIGNER_DARK = {
     "container_fill": "#202024",
     "container_border": "#3A3A40",
     "container_label": "#6B6B72",
+    "hover_outline": "#4B6A9B",
+    "handle_fill": "#1B1B1F",
+    "handle_border": "#60A5FA",
+    "drop_indicator": "#60A5FA",
+    "drop_target": "#26303D",
+    "canvas_caption": "#6B6B72",
 }
 
 

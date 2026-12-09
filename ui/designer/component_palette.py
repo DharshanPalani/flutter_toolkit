@@ -1,18 +1,26 @@
-"""The designer's left sidebar: the palette of Android views.
+"""The designer's left sidebar: the palette of Android views and the hierarchy.
 
 The rows are painted by a dedicated delegate so they match the project
 explorer's flat rows - full-width hover, a single accent marker and one elided
 label - instead of Qt's rounded item highlight.
+
+Clicking a row asks for one more of that view; dragging one carries the component
+to wherever it is dropped, which is how a view is placed precisely instead of at
+the end of the root layout. Below the palette sits the compact hierarchy view, so
+the sidebar answers both "what can I add" and "what is inside what" without
+taking room from the preview.
 """
 
-from PySide6.QtCore import QPointF, QRect, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QMimeData, QPointF, QRect, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QFrame,
     QHBoxLayout,
     QLabel,
     QListWidget,
     QListWidgetItem,
+    QSplitter,
     QStyle,
     QStyledItemDelegate,
     QVBoxLayout,
@@ -29,6 +37,8 @@ from ui.designer.components import (
     GLYPH_SCROLL,
     GLYPH_TEXT,
 )
+from ui.designer.dnd import component_mime
+from ui.designer.hierarchy import HierarchyView
 from ui.designer.palette import designer_colors
 from ui.theme import DARK_THEME, current_theme, set_widget_stylesheet
 
@@ -176,12 +186,30 @@ def _paint_glyph(
     painter.restore()
 
 
-class ComponentPalette(QWidget):
-    """Left sidebar listing the Android views that can be placed on a layout.
+class ComponentList(QListWidget):
+    """The palette's rows, which can also be dragged onto the preview.
 
-    Clicking a row asks for one more of that view: the palette never creates
-    anything itself, it only announces what the user picked.
+    Qt needs a QListWidget to tell it what to put in a drag; overriding
+    :meth:`mimeData` is all it takes, and the drop side does not have to know the
+    palette exists.
     """
+
+    def mimeTypes(self) -> list[str]:  # noqa: N802
+        return ["text/plain", *super().mimeTypes()]
+
+    def mimeData(self, items) -> QMimeData:  # noqa: N802
+        """The drag for the rows being dragged; only the first one matters."""
+        mime = QMimeData()
+        for item in items:
+            component_id = item.data(COMPONENT_ID_ROLE)
+            if component_id:
+                mime = component_mime(str(component_id))
+                break
+        return mime
+
+
+class ComponentPalette(QWidget):
+    """Left sidebar listing the Android views that can be placed on a layout."""
 
     component_activated = Signal(str)
 
@@ -206,6 +234,9 @@ class ComponentPalette(QWidget):
                 border: none;
                 outline: none;
             }
+            QSplitter#designerSidebarSplitter::handle {
+                background-color: #E5E5E5;
+            }
         """)
 
         layout = QVBoxLayout(self)
@@ -222,7 +253,7 @@ class ComponentPalette(QWidget):
         header_layout.addWidget(heading, 1)
         layout.addWidget(header)
 
-        self.list = QListWidget()
+        self.list = ComponentList()
         self.list.setObjectName("designerComponentList")
         self.list.setFrameShape(QFrame.Shape.NoFrame)
         self.list.setUniformItemSizes(True)
@@ -231,11 +262,29 @@ class ComponentPalette(QWidget):
         )
         self.list.setSelectionMode(QListWidget.SelectionMode.SingleSelection)
         self.list.setMouseTracking(True)
+        self.list.setDragEnabled(True)
+        self.list.setDragDropMode(QAbstractItemView.DragDropMode.DragOnly)
+        self.list.setDefaultDropAction(Qt.DropAction.CopyAction)
+        self.list.setMinimumHeight(90)
         self._delegate = ComponentDelegate(self.list)
         self.list.setItemDelegate(self._delegate)
         self._populate()
         self.list.itemClicked.connect(self._on_item_clicked)
-        layout.addWidget(self.list, 1)
+
+        # The hierarchy shares the sidebar with the palette: a splitter keeps the
+        # proportions adjustable without adding a fourth column to the designer.
+        self.hierarchy = HierarchyView()
+        self.hierarchy.setMinimumHeight(70)
+        self.sidebar = QSplitter(Qt.Orientation.Vertical)
+        self.sidebar.setObjectName("designerSidebarSplitter")
+        self.sidebar.setChildrenCollapsible(False)
+        self.sidebar.setHandleWidth(1)
+        self.sidebar.addWidget(self.list)
+        self.sidebar.addWidget(self.hierarchy)
+        self.sidebar.setStretchFactor(0, 3)
+        self.sidebar.setStretchFactor(1, 2)
+        self.sidebar.setSizes([300, 220])
+        layout.addWidget(self.sidebar, 1)
 
     def _populate(self) -> None:
         for spec in COMPONENTS:
@@ -273,3 +322,5 @@ class ComponentPalette(QWidget):
     def refresh_theme(self, dark: bool) -> None:
         self._delegate.set_dark(dark)
         self.list.viewport().update()
+        self.hierarchy.refresh_theme(dark)
+

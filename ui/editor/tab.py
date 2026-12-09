@@ -3,6 +3,7 @@
 from pathlib import Path
 
 from PySide6.QtCore import Signal
+from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import (
     QStackedWidget,
     QVBoxLayout,
@@ -28,11 +29,18 @@ class FileEditorTab(QWidget):
     Code mode is the text editor. Android layout XML files also get a Design
     mode backed by :class:`~ui.designer.layout_designer.LayoutDesigner`, and
     that is the mode those files open in.
+
+    For those files the two modes are one layout: the designer reads the code
+    view's text when it is shown and writes its own changes back as a real edit,
+    so undo, the dirty marker and saving keep working without either mode owning
+    the file.
     """
 
     modified_changed = Signal(bool)
     cursor_position_changed = Signal()
     mode_changed = Signal(str)
+    # ``message, success`` for the status bar; used when a layout is unreadable.
+    notice_requested = Signal(str, bool)
 
     def __init__(self, path: str | Path, dark: bool = False, parent=None):
         super().__init__(parent)
@@ -42,6 +50,10 @@ class FileEditorTab(QWidget):
         self._dark = dark
         self._mode_views: dict[str, QWidget] = {}
         self._mode_id = self.modes[0].id
+        # The code the designer was last built from, so switching to Design can
+        # skip a reparse that would throw the current tree (and its preserved
+        # attributes) away.
+        self._design_text: str | None = None
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -57,6 +69,8 @@ class FileEditorTab(QWidget):
         if any(mode.id == MODE_DESIGN for mode in self.modes):
             self.design = LayoutDesigner(self.document.path, dark)
             self.design.mode_requested.connect(self.set_mode)
+            self.design.layout_changed.connect(self._on_design_changed)
+            self.design.notice_requested.connect(self.notice_requested.emit)
             self._register_view(MODE_DESIGN, self.design)
 
         layout.addWidget(self._view_stack, 1)
@@ -77,10 +91,51 @@ class FileEditorTab(QWidget):
         view = self._mode_views.get(mode_id)
         if view is None:
             return
+        if self.design is not None and mode_id == MODE_DESIGN:
+            self._sync_design_from_code()
         self._mode_id = mode_id
         self._view_stack.setCurrentWidget(view)
         if self.design is not None:
             self.design.set_mode(mode_id)
+
+    # Design and code
+
+    def _sync_design_from_code(self) -> None:
+        """Build the design from the code when the text changed since last time."""
+        if self.design is None:
+            return
+        text = self.editor.toPlainText()
+        if text == self._design_text:
+            return
+        self._design_text = text
+        error = self.design.load_xml(text)
+        if error is not None:
+            self.notice_requested.emit(
+                f"Design mode cannot show this layout. {error}", False
+            )
+
+    def _on_design_changed(self) -> None:
+        """Write a design edit into the code view as one ordinary edit."""
+        if self.design is None:
+            return
+        text = self.design.to_xml()
+        if text is None:
+            # The layout could not be read, so the banner explains why; the file
+            # is never replaced by a tree the designer only partly understands.
+            return
+        self._design_text = text
+        self._replace_code(text)
+
+    def _replace_code(self, text: str) -> bool:
+        """Replace the whole code view in one undo step; ``True`` if it changed."""
+        if self.editor.toPlainText() == text:
+            return False
+        cursor = QTextCursor(self.editor.document())
+        cursor.beginEditBlock()
+        cursor.select(QTextCursor.SelectionType.Document)
+        cursor.insertText(text)
+        cursor.endEditBlock()
+        return True
 
     # Identity and state
 

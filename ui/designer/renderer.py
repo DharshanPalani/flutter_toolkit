@@ -248,8 +248,9 @@ def paint_frames(
     dark: bool,
     selected_id: str | None = None,
     scale: float = 1.0,
+    hovered_id: str | None = None,
 ) -> None:
-    """Draw ``frames`` in order, then the selection outline on top."""
+    """Draw ``frames`` in order, then the hover and selection outlines on top."""
     if not frames:
         return
     colors = designer_colors(dark)
@@ -257,6 +258,10 @@ def paint_frames(
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
     for frame in frames:
         _paint_element(painter, frame, colors, scale)
+    if hovered_id is not None and hovered_id != selected_id:
+        hovered = frame_for(frames, hovered_id)
+        if hovered is not None:
+            _paint_hover(painter, hovered.rect, colors)
     for frame in frames:
         if frame.element.element_id == selected_id:
             _paint_selection(
@@ -268,6 +273,17 @@ def paint_frames(
             )
             break
     painter.restore()
+
+
+def frame_for(
+    frames: list[ElementFrame],
+    element_id: str | None,
+) -> ElementFrame | None:
+    """The frame of ``element_id``, or ``None`` when it is not placed."""
+    for frame in frames:
+        if frame.element.element_id == element_id:
+            return frame
+    return None
 
 
 def _paint_element(
@@ -508,6 +524,24 @@ def _paint_scrollbar(
     painter.setPen(Qt.PenStyle.NoPen)
     painter.setBrush(QColor(colors["container_border"]))
     painter.drawRoundedRect(track, width / 2.0, width / 2.0)
+
+
+def _paint_hover(
+    painter: QPainter,
+    rect: QRectF,
+    colors: dict[str, str],
+) -> None:
+    """The faint dashed outline that marks the view under the pointer.
+
+    It is dashed and thinner than the selection so the two never look alike,
+    and it is drawn just inside the bounds like the selection outline is.
+    """
+    inset = min(HAIRLINE_PX, rect.width() / 2.0, rect.height() / 2.0)
+    pen = QPen(QColor(colors["hover_outline"]), HAIRLINE_PX * 1.5)
+    pen.setStyle(Qt.PenStyle.DashLine)
+    painter.setPen(pen)
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    painter.drawRect(rect.adjusted(inset, inset, -inset, -inset))
 
 
 def _paint_selection(

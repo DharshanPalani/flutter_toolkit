@@ -128,6 +128,21 @@ _STYLE = """
     QPushButton#designerDeleteButton:disabled {
         color: #8C8C8C;
     }
+    QPushButton#designerDuplicateButton {
+        background-color: #F3F4F6;
+        color: #242424;
+        border: 1px solid #E5E5E5;
+        border-radius: 5px;
+        padding: 5px 10px;
+        font-size: 11px;
+        font-weight: 600;
+    }
+    QPushButton#designerDuplicateButton:hover {
+        background-color: #E5E7EB;
+    }
+    QPushButton#designerDuplicateButton:disabled {
+        color: #8C8C8C;
+    }
 """
 
 NO_PARENT = "\u2014"
@@ -139,6 +154,7 @@ class PropertiesPanel(QWidget):
     property_changed = Signal(str, object)
     id_changed = Signal(str)
     delete_requested = Signal()
+    duplicate_requested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -223,11 +239,30 @@ class PropertiesPanel(QWidget):
         self.error_label.setWordWrap(True)
         self.error_label.hide()
         page_layout.addWidget(self.error_label)
-        page_layout.addWidget(self._build_delete_button())
+        page_layout.addWidget(self._build_actions())
         return self.details_page
 
+    def _build_actions(self) -> QWidget:
+        """The two things that act on a view as a whole: copy it, or remove it."""
+        actions = QWidget()
+        actions_layout = QHBoxLayout(actions)
+        actions_layout.setContentsMargins(0, 0, 0, 0)
+        actions_layout.setSpacing(6)
+
+        self.duplicate_button = QPushButton("Duplicate")
+        self.duplicate_button.setObjectName("designerDuplicateButton")
+        self.duplicate_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.duplicate_button.setToolTip("Copy the selected view (Ctrl+D).")
+        self.duplicate_button.clicked.connect(self._on_duplicate_clicked)
+        actions_layout.addWidget(self.duplicate_button, 1)
+        actions_layout.addWidget(self._build_delete_button(), 1)
+        return actions
+
+    def _on_duplicate_clicked(self) -> None:
+        self.duplicate_requested.emit()
+
     def _build_delete_button(self) -> QPushButton:
-        self.delete_button = QPushButton("Delete view")
+        self.delete_button = QPushButton("Delete")
         self.delete_button.setObjectName("designerDeleteButton")
         self.delete_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.delete_button.clicked.connect(self._on_delete_clicked)
@@ -496,12 +531,18 @@ class PropertiesPanel(QWidget):
         self.set_id_error(None)
 
     def set_delete_enabled(self, enabled: bool) -> None:
-        """Disable the action for the root layout, which has to stay."""
+        """Disable the actions that need a real view, e.g. for the root layout."""
         self.delete_button.setEnabled(enabled)
         self.delete_button.setToolTip(
             "Delete the selected view."
             if enabled
             else "The root layout cannot be deleted."
+        )
+        self.duplicate_button.setEnabled(enabled)
+        self.duplicate_button.setToolTip(
+            "Copy the selected view (Ctrl+D)."
+            if enabled
+            else "The root layout cannot be duplicated."
         )
 
     def set_id_error(self, message: str | None) -> None:
